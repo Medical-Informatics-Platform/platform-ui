@@ -189,7 +189,7 @@ describe('AnalysisStudioService', () => {
     version: '1',
     label: 'Data Model',
     variables: [
-      { code: 'age', label: 'Age', type: 'real' } as any,
+      { code: 'age', label: 'Age', type: 'continuous' } as any,
       { code: 'sex', label: 'Sex', type: 'nominal' } as any,
       { code: 'site', label: 'Site', type: 'nominal' } as any,
     ],
@@ -520,8 +520,8 @@ describe('AnalysisStudioService', () => {
     });
 
     service.setVariables([
-      { code: 'y1', label: 'Y1', type: 'real' } as any,
-      { code: 'x1', label: 'X1', type: 'real' } as any,
+      { code: 'y1', label: 'Y1', type: 'continuous' } as any,
+      { code: 'x1', label: 'X1', type: 'continuous' } as any,
     ]);
 
     const body = service.buildRequestBody('validation_algo', ['y1'], ['x1']);
@@ -587,7 +587,7 @@ describe('AnalysisStudioService', () => {
   it('does not add default preprocessing for outlier_report requests', () => {
     service.selectedDataModel.set(mockDataModel);
     service.setSelectedDatasets(['ds1']);
-    service.setVariables([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setVariables([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
 
     const body = service.buildRequestBody('outlier_report', ['age']);
 
@@ -625,7 +625,7 @@ describe('AnalysisStudioService', () => {
 
 
   it('keeps the selected algorithm when current selections make it unavailable', () => {
-    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
     const selected = service.backendAlgorithms()['mock_algo'];
     service.selectedAlgorithm.set(selected);
 
@@ -923,11 +923,11 @@ describe('AnalysisStudioService', () => {
   it('loads outlier report previews with outlier parameters and upstream missing preprocessing', () => new Promise<void>((done) => {
     service.selectedDataModel.set(mockDataModel);
     service.setVariables([
-      { code: 'age', label: 'Age', type: 'real' } as any,
-      { code: 'bmi', label: 'BMI', type: 'real' } as any,
+      { code: 'age', label: 'Age', type: 'continuous' } as any,
+      { code: 'bmi', label: 'BMI', type: 'continuous' } as any,
     ]);
-    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'real' } as any]);
-    service.setAlgorithmX([{ code: 'bmi', label: 'BMI', type: 'real' } as any]);
+    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
+    service.setAlgorithmX([{ code: 'bmi', label: 'BMI', type: 'continuous' } as any]);
 
     service.loadOutlierReportPreview(
       ['age', 'bmi'],
@@ -974,9 +974,9 @@ describe('AnalysisStudioService', () => {
 
   it('keeps nominal variables and numeric covariates in distinct outlier report input roles', () => new Promise<void>((done) => {
     service.selectedDataModel.set(mockDataModel);
-    service.setVariables([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setVariables([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
     service.setAlgorithmY([{ code: 'sex', label: 'Sex', type: 'nominal' } as any]);
-    service.setAlgorithmX([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setAlgorithmX([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
 
     service.loadOutlierReportPreview(
       ['age'],
@@ -1007,8 +1007,8 @@ describe('AnalysisStudioService', () => {
 
   it('sends covariate-only outlier report codes through y only', () => new Promise<void>((done) => {
     service.selectedDataModel.set(mockDataModel);
-    service.setVariables([{ code: 'age', label: 'Age', type: 'real' } as any]);
-    service.setAlgorithmX([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setVariables([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
+    service.setAlgorithmX([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
 
     service.loadOutlierReportPreview(
       ['age'],
@@ -1151,7 +1151,7 @@ describe('AnalysisStudioService', () => {
   it('runs describe through the kept-run endpoint so it can be saved too', () => {
     service.selectedDataModel.set(mockDataModel);
     service.setSelectedDatasets(['ds1']);
-    service.setVariables([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setVariables([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
     service.selectedAlgorithm.set(service.backendAlgorithms()['describe']);
 
     service.runSelectedAlgorithm()!.subscribe();
@@ -1202,10 +1202,10 @@ describe('AnalysisStudioService', () => {
   });
 
   it('keeps an algorithm available when multiple filter variables are selected', () => {
-    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
     service.setFilters([
-      { code: 'age', label: 'Age', type: 'real' } as any,
-      { code: 'event_type', label: 'Event Type', type: 'text' } as any,
+      { code: 'age', label: 'Age', type: 'continuous' } as any,
+      { code: 'event_type', label: 'Event Type', type: 'nominal' } as any,
     ]);
 
     expect(service.isAlgorithmAvailable('mock_algo')).toBe(true);
