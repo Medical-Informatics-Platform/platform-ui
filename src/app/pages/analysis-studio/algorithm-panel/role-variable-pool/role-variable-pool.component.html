@@ -1,0 +1,61 @@
+<div class="pool" [class.is-collapsed]="!expanded()">
+  <button type="button" class="pool-toggle" (click)="toggle()" [attr.aria-expanded]="expanded()"
+    aria-controls="role-pool-body">
+    <span class="pool-chevron" [class.is-open]="expanded()" aria-hidden="true"></span>
+    <span class="pool-title">Unassigned variables</span>
+    <span class="pool-count" aria-hidden="true">{{ filteredPool().length }}@if (poolFilter().trim()) { / {{ source().length }} }</span>
+  </button>
+
+  @if (expanded()) {
+  <div id="role-pool-body" class="pool-body">
+    <div class="roster-tools">
+      <label class="sr-only" for="pool-filter">Filter variables</label>
+      <input class="pool-search" id="pool-filter" type="search" placeholder="Filter by name or type"
+        autocomplete="off" [value]="poolFilter()" (input)="onFilter($event)">
+      @if (poolFilter().trim()) {
+      <button type="button" class="pool-clear" (click)="clearFilter()" aria-label="Clear filter">Clear</button>
+      }
+    </div>
+    <span class="sr-only" aria-live="polite">{{ filteredPool().length }} variables available</span>
+
+    @if (filteredPool().length > 0) {
+    <ul class="roster" aria-label="Unassigned variables">
+      @for (node of filteredPool(); track node.code) {
+      @let unavailable = unavailableTooltip(node);
+      <li class="row" [class.is-unavailable]="!!unavailable" [attr.aria-disabled]="unavailable ? true : null"
+        [attr.title]="unavailable || null">
+        <div class="var-main">
+          <span class="var-name" [attr.title]="label(node)">{{ label(node) }}</span>
+          <span class="var-type">{{ node.type }}</span>
+          @if (isCreated(node)) {
+          <span class="role-chip-created">created</span>
+          }
+        </div>
+        <div class="roles modal-tabs role-tray" role="radiogroup" [attr.aria-label]="'Role for ' + label(node)"
+          [attr.aria-disabled]="unavailable ? true : null" (keydown)="onRoleKeydown($event, node)"
+          [title]="unavailable || 'Click Outcome or Predictor on a row. Drag a chip between the slots to move it; × returns it to this list.'">
+          <button type="button" role="radio" data-role="y" [class.active]="roleOf(node) === 'y'"
+            [attr.aria-checked]="roleOf(node) === 'y'" [attr.aria-disabled]="unavailable ? true : null"
+            [tabindex]="roleOf(node) !== 'x' ? 0 : -1" (click)="onSetRole(node, 'y')">
+            <span class="role-btn-label">Outcome</span> <em aria-hidden="true">y</em>
+          </button>
+          <button type="button" role="radio" data-role="x" [class.active]="roleOf(node) === 'x'"
+            [attr.aria-checked]="roleOf(node) === 'x'" [attr.aria-disabled]="unavailable ? true : null"
+            [tabindex]="roleOf(node) === 'x' ? 0 : -1" (click)="onSetRole(node, 'x')">
+            <span class="role-btn-label">Predictor</span> <em aria-hidden="true">x</em>
+          </button>
+        </div>
+      </li>
+      }
+    </ul>
+    } @else {
+    @if (source().length === 0) {
+    <p class="hint">All variables assigned — move a chip back with its × to reuse it.</p>
+    } @else {
+    <p class="hint">No matches for “{{ poolFilter() }}”. <button type="button" class="pool-clear pool-clear--inline"
+      (click)="clearFilter()">Clear filter</button></p>
+    }
+    }
+  </div>
+  }
+</div>

@@ -1,9 +1,9 @@
-<section class="role-assignment" [class.is-expanded]="rolesExpanded()" aria-label="Assign variables and covariates"
+<section class="role-assignment" aria-label="Assign variables and covariates"
   data-guide="guide-role-assignment" tabindex="-1">
   <div class="role-band">
     <div class="step-kicker role-step-kicker"><span class="step-kicker-n">1</span> Roles</div>
 
-    <div class="rails" [class.is-compact]="!rolesExpanded()">
+    <div class="rails">
       <div class="rail rail--y" [class.rail--empty]="y().length === 0">
         <div class="rail-label">Outcome <em>y</em><span>usually one</span></div>
         <div class="chips" cdkDropList #yList="cdkDropList" cdkDropListOrientation="mixed"
@@ -54,55 +54,7 @@
         </div>
       </div>
     </div>
-
-    <div class="role-band-actions">
-      @if (rolesExpanded()) {
-      <button type="button" class="role-action role-action--quiet" (click)="collapseRoles()">Done</button>
-      } @else {
-      <button type="button" class="role-action role-action--add" (click)="expandRoles()">+ Add</button>
-      }
-    </div>
   </div>
 
-  @if (rolesExpanded()) {
-  <div class="roster-tools">
-    <label class="sr-only" for="pool-filter">Filter variables</label>
-    <input class="pool-search" id="pool-filter" type="search" placeholder="Filter by name or type" autocomplete="off"
-      [value]="poolFilter()" (input)="onFilter($event)">
-  </div>
-
-  @if (filteredPool().length > 0) {
-  <ul class="roster" aria-label="Unassigned variables">
-    @for (node of filteredPool(); track node.code) {
-    @let unavailable = unavailableTooltip(node);
-    <li class="row" [class.is-unavailable]="!!unavailable" [attr.aria-disabled]="unavailable ? true : null"
-      [attr.title]="unavailable || null">
-      <div class="var-main">
-        <span class="var-name">{{ label(node) }}</span>
-        <span class="var-type">{{ node.type }}</span>
-        @if (isCreated(node)) {
-        <span class="role-chip-created">created</span>
-        }
-      </div>
-      <div class="roles modal-tabs role-tray" role="radiogroup" [attr.aria-label]="'Role for ' + label(node)"
-        [attr.aria-disabled]="unavailable ? true : null"
-        [title]="unavailable || 'Click Outcome or Predictor on a row. Drag a chip between the slots to move it; × returns it to this list.'">
-        <button type="button" role="radio" data-role="y" [class.active]="roleOf(node) === 'y'"
-          [attr.aria-checked]="roleOf(node) === 'y'" [attr.aria-disabled]="unavailable ? true : null"
-          (click)="setRole(node, 'y')">
-          <span class="role-btn-label">Outcome</span>
-        </button>
-        <button type="button" role="radio" data-role="x" [class.active]="roleOf(node) === 'x'"
-          [attr.aria-checked]="roleOf(node) === 'x'" [attr.aria-disabled]="unavailable ? true : null"
-          (click)="setRole(node, 'x')">
-          <span class="role-btn-label">Predictor</span>
-        </button>
-      </div>
-    </li>
-    }
-  </ul>
-  } @else {
-  <p class="hint">Nothing left to assign — clear the filter, or move a chip back with its ×.</p>
-  }
-  }
+  <app-role-variable-pool (setRole)="onPoolSetRole($event)"></app-role-variable-pool>
 </section>
