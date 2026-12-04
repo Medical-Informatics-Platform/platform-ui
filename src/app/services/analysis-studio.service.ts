@@ -40,7 +40,11 @@ import { resolvePreprocessingOutputs } from '../core/preprocessing-outputs.utils
 import {
   CREATOR_NAMES,
   CreatorName,
+  isStoredTransformationName,
   PreprocessingConfig,
+  pruneStepsForRemovedVariables,
+  RETIRED_STANDARD_SCALER,
+  ROW_DROP_CREATOR_NAMES,
   stepOutputNames,
   stepSourceVariables,
   splitPreprocessingSteps,
@@ -425,7 +429,7 @@ export class AnalysisStudioService {
     for (const step of this.requestableTransformations()) {
       const spec = this.preprocessingSpecs()[step.name];
       const resolved = spec?.outputs
-        ? resolvePreprocessingOutputs(spec.outputs, step.parameters)
+        ? resolvePreprocessingOutputs(spec.outputs, step.parameters, spec.parameters)
         : null;
       const names = stepOutputNames(step);
       for (let i = 0; i < names.length; i++) {
@@ -459,7 +463,8 @@ export class AnalysisStudioService {
     const leftOut = new Set<string>();
     return this.appliedTransformationsSignal().filter((step) => {
       const outputs = stepOutputNames(step);
-      const sent = outputs.length > 0
+      const sent = step.name !== RETIRED_STANDARD_SCALER
+        && outputs.length > 0
         && (!catalogLoaded || !!specs[step.name])
         && !stepSourceVariables(step).some((code) => leftOut.has(code));
       if (!sent) outputs.forEach((name) => leftOut.add(name));
@@ -470,6 +475,37 @@ export class AnalysisStudioService {
   /** Datasets the next analysis request sends: the selection minus excluded datasets. */
   requestDatasets(): string[] {
     return this.selectedDatasetsSignal().filter((ds) => !this.excludedDatasetsSignal().includes(ds));
+  }
+
+  /**
+   * Created-column codes the run's roles or requestable steps depend on, but that no
+   * requestable transformation produces: their creator step is stored yet inert (old catalog,
+   * or an upstream step left out). The request would send those codes as raw CDEs, so the run
+   * gate blocks on them instead. Empty while the catalog is loading and whenever every
+   * dependency has a live creator.
+   */
+  unavailableCreatedColumnDependencies(): string[] {
+    const requestable = this.requestableTransformations();
+    const requestableIds = new Set(requestable.map((step) => step.id));
+    const produced = new Set(requestable.flatMap((step) => stepOutputNames(step)));
+    const inertOutputs = new Set<string>();
+    for (const step of this.appliedTransformationsSignal()) {
+      if (requestableIds.has(step.id)) continue;
+      for (const name of stepOutputNames(step)) inertOutputs.add(name);
+    }
+    if (!inertOutputs.size) return [];
+    const dangling = new Set<string>();
+    const consider = (code: unknown): void => {
+      const normalized = String(code ?? '').trim();
+      if (normalized && inertOutputs.has(normalized) && !produced.has(normalized)) {
+        dangling.add(normalized);
+      }
+    };
+    for (const node of [...this.algorithmY(), ...this.algorithmX()]) consider(node?.code);
+    for (const step of requestable) {
+      for (const code of stepSourceVariables(step)) consider(code);
+    }
+    return Array.from(dangling);
   }
 
   /** Cohort filters the next analysis request sends, or null when there are no rules. */
@@ -582,9 +618,33 @@ export class AnalysisStudioService {
   }
 
   setVariables(vars: D3HierarchyNode[]) {
+    const previous = this.selectedVariablesSignal();
     this.selectedVariablesSignal.set(vars);
+    this.pruneTransformationsForRemovedVariables(previous, vars);
     this.pruneRolesToAssignable();
     this.clearDataExclusionWarnings();
+  }
+
+  /**
+   * A variable removed from the pool invalidates every transformation step that
+   * reads it, and every later step reading a removed step's created column. Drop
+   * them in one write so the stage cards, sessionStorage, and the next request
+   * never carry a stale source. Steps applied after this point (saved-analysis
+   * hydration applies its steps after setting the pool) are not subject to it.
+   */
+  private pruneTransformationsForRemovedVariables(previous: any[], next: any[]): void {
+    const steps = this.appliedTransformationsSignal();
+    if (!steps.length) return;
+    const nextCodes = new Set(next.map((variable) => String(variable?.code ?? '')));
+    const removed = new Set(
+      previous
+        .map((variable) => String(variable?.code ?? ''))
+        .filter((code) => code && !nextCodes.has(code)),
+    );
+    if (!removed.size) return;
+    const survivors = pruneStepsForRemovedVariables(steps, removed);
+    if (survivors.length === steps.length) return;
+    this.applyTransformations(survivors);
   }
 
 
@@ -666,7 +726,7 @@ export class AnalysisStudioService {
   ): PreprocessingConfig {
     const merged: PreprocessingConfig = { ...base };
     for (const step of steps) {
-      if (!CREATOR_NAMES.has(step.name as CreatorName)) {
+      if (!isStoredTransformationName(step.name)) {
         merged[step.name] = step.parameters;
         continue;
       }
@@ -677,7 +737,7 @@ export class AnalysisStudioService {
   }
 
   /**
-   * Ordered column-creating steps (categorical, K-means, and the future PCA), stored under
+   * Ordered column-creating steps (categorical, K-means, and PCA), stored under
    * their own session key. The singletons (missing values, outlier, longitudinal) stay in
    * `appliedPreprocessingConfig`. The request emits singletons first, then these in order.
    */
@@ -690,8 +750,7 @@ export class AnalysisStudioService {
     const stored = this.sessionStorage.getItem<unknown>(APPLIED_TRANSFORMATIONS);
     return Array.isArray(stored)
       ? stored.filter((step): step is TransformationStep =>
-          !!step && typeof step === 'object' && typeof (step as TransformationStep).name === 'string'
-            && CREATOR_NAMES.has((step as TransformationStep).name as any)
+          !!step && typeof step === 'object' && isStoredTransformationName(step.name)
         )
       : [];
   }
@@ -701,9 +760,38 @@ export class AnalysisStudioService {
    * upsert/remove so the same step keeps its identity across edits.
    */
   private applyTransformations(steps: TransformationStep[]): void {
+    const previous = this.appliedTransformationsSignal();
     this.appliedTransformationsSignal.set(steps);
     this.sessionStorage.setItem(APPLIED_TRANSFORMATIONS, steps);
+    this.pruneOrphanedCreatedRoles(previous, steps);
     this.pruneRolesToAssignable();
+  }
+
+  /**
+   * A created column that the outgoing steps wrote and no incoming step writes anymore
+   * leaves its y/x role stale. Pool-based pruning cannot catch it: with no live creator,
+   * the assignable pool re-includes such role nodes (saved-analysis hydration), so the
+   * role would keep itself alive. Drop orphaned created-column roles here; CDE roles
+   * are never touched.
+   */
+  private pruneOrphanedCreatedRoles(
+    previous: TransformationStep[],
+    steps: TransformationStep[],
+  ): void {
+    if (!previous.length) return;
+    const incoming = new Set(steps.flatMap((step) => stepOutputNames(step)));
+    const orphaned = new Set(
+      previous.flatMap((step) => stepOutputNames(step)).filter((code) => !incoming.has(code)),
+    );
+    if (!orphaned.size) return;
+    const isOrphan = (node: any): boolean =>
+      node?.isCreatedColumn === true && orphaned.has(String(node?.code ?? ''));
+    const y = this.algorithmYSignal();
+    const nextY = y.filter((node) => !isOrphan(node));
+    if (nextY.length !== y.length) this.algorithmYSignal.set(nextY);
+    const x = this.algorithmXSignal();
+    const nextX = x.filter((node) => !isOrphan(node));
+    if (nextX.length !== x.length) this.algorithmXSignal.set(nextX);
   }
 
   /**
@@ -711,6 +799,7 @@ export class AnalysisStudioService {
    * Returns false, writing nothing, when the replacement drops a column a later step reads.
    */
   upsertTransformation(step: TransformationStep): boolean {
+    if (step.name === RETIRED_STANDARD_SCALER) return false;
     const current = this.appliedTransformationsSignal();
     const index = current.findIndex((existing) => existing.id === step.id);
     const existing = index === -1 ? undefined : current[index];
@@ -839,15 +928,17 @@ export class AnalysisStudioService {
       algorithms: this.http.get('/services/specifications/algorithms'),
     }).pipe(
       map(({ inputdata, preprocessing, algorithms }) => {
+        const supportedPreprocessing = (preprocessing as RawPreprocessingStep[] ?? [])
+          .filter((step) => step?.name !== RETIRED_STANDARD_SCALER);
         const mapped = mapSpecificationsToAlgorithmConfigs(
           inputdata as any,
-          preprocessing as any[],
+          supportedPreprocessing,
           algorithms as any[],
         );
 
         this.backendAlgorithms.set(mapped);
         this.refreshSelectedAlgorithmFromCatalog(mapped);
-        const specs = (preprocessing as RawPreprocessingStep[] ?? []).reduce(
+        const specs = supportedPreprocessing.reduce(
           (acc, step) => {
             if (step?.name) acc[step.name] = step;
             return acc;
@@ -984,9 +1075,9 @@ export class AnalysisStudioService {
           ...this.selectedVariables().map((v) => v.code),
           // Analysis filter fields.
           ...this.collectFilterVariableCodes(filtersPayload),
-          // Source CDEs referenced by every transformation step (categorical rules, K-means and
-          // PCA clustering variables).
-          ...this.appliedTransformationsSignal().flatMap((step) => stepSourceVariables(step)),
+          // Source CDEs referenced by every requestable transformation step (categorical rules,
+          // K-means and PCA sources). Inactive steps do not contribute source CDEs.
+          ...this.requestableTransformations().flatMap((step) => stepSourceVariables(step)),
           // Previewed CDEs (histogram inspect happens before add-to-pool).
           ...this.toArray(extraCodes),
         ]
@@ -1023,6 +1114,11 @@ export class AnalysisStudioService {
     name: string,
     analysis: AnalysisRequest,
   ): AnalysisCreateRequest {
+    const preprocessing = analysis.preprocessing;
+    if (preprocessing?.some((step) => step.name === RETIRED_STANDARD_SCALER)) {
+      const supported = preprocessing.filter((step) => step.name !== RETIRED_STANDARD_SCALER);
+      return { name, analysisRequest: { ...analysis, preprocessing: supported.length ? supported : null } };
+    }
     return {
       name,
       analysisRequest: analysis,
@@ -1197,15 +1293,17 @@ export class AnalysisStudioService {
     if (!config) return null;
     const singletons: PreprocessingConfig = {};
     for (const [key, value] of Object.entries(config)) {
-      if (!CREATOR_NAMES.has(key as CreatorName)) singletons[key] = value;
+      if (!isStoredTransformationName(key)) singletons[key] = value;
     }
     return Object.keys(singletons).length ? singletons : null;
   }
 
   /**
    * Build the request preprocessing steps: the singletons in their stored order, then the ordered
-   * column-creating transformations. K-means and PCA sources that are not an earlier output gain a
-   * `drop` strategy in the missing-values step.
+   * column-creating transformations. Row-drop creator sources (K-means, PCA) that are not an
+   * earlier output are real CDEs the run reads, so each gains a `drop` strategy in the
+   * missing-values step unless an explicit strategy was selected for it on the experiment. This
+   * keeps a handler present (non-blank) even when every role is a created column.
    */
   private preprocessingStepsWithTransformations(
     singletons: PreprocessingConfig | null,
@@ -1213,7 +1311,7 @@ export class AnalysisStudioService {
     const steps = this.preprocessingConfigToSteps(singletons) ?? [];
     const outputs = new Set<string>();
     for (const step of this.requestableTransformations()) {
-      if (step.name === 'kmeans_cluster_creator' || step.name === 'pca_column_creator') {
+      if (ROW_DROP_CREATOR_NAMES.has(step.name)) {
         const newSources = stepSourceVariables(step).filter((code) => !outputs.has(code));
         if (newSources.length) this.addTransformationDrops(steps, newSources);
       }
@@ -1235,6 +1333,8 @@ export class AnalysisStudioService {
 
   /** Add a `drop` strategy for the given codes to the request's missing-values step. */
   private addTransformationDrops(steps: AnalysisPreprocessingStep[], codes: string[]): void {
+    // Never emit a handler with blank strategies: exaflow rejects an empty `Strategies` param.
+    if (!codes.length) return;
     const missing = steps.find((step) => step.name === MISSING_VALUES_HANDLER);
     if (!missing) {
       steps.unshift({
@@ -1251,7 +1351,8 @@ export class AnalysisStudioService {
   }
 
   /**
-   * Source CDEs K-means/PCA steps read from that are not an earlier output, for inputdata.variables.
+   * Source CDEs the K-means and PCA steps read from that are not an earlier output.
+   * A missing-values strategy key must exist in `inputdata.variables`.
    * Categorical sources are filter fields handled elsewhere and are intentionally excluded.
    * Created columns (e.g. `pca_pc*`) never appear here.
    */
@@ -1259,7 +1360,7 @@ export class AnalysisStudioService {
     const outputs = new Set<string>();
     const sources: string[] = [];
     for (const step of this.requestableTransformations()) {
-      if (step.name === 'kmeans_cluster_creator' || step.name === 'pca_column_creator') {
+      if (ROW_DROP_CREATOR_NAMES.has(step.name)) {
         for (const code of stepSourceVariables(step)) {
           if (!outputs.has(code) && !sources.includes(code)) sources.push(code);
         }
@@ -1364,20 +1465,25 @@ export class AnalysisStudioService {
           .filter((code) => code && !derived.has(code))
       )
     );
-    const dropDefault = {
-      [MISSING_VALUES_HANDLER]: {
-        strategies: Object.fromEntries(variables.map((code) => [code, 'drop'])),
-      },
-    };
+    // Exaflow rejects a missing-values handler whose strategies are blank, so the
+    // drop default exists only when at least one CDE variable is actually in the roles.
+    const dropDefault: PreprocessingConfig | null = variables.length
+      ? {
+          [MISSING_VALUES_HANDLER]: {
+            strategies: Object.fromEntries(variables.map((code) => [code, 'drop'])),
+          },
+        }
+      : null;
 
     const explicit = this.normalizePreprocessingConfig(explicitPreprocessing);
     if (explicit) {
       // A config holding only created-column steps has no missing-value step, and
       // algorithms such as logistic_regression require one. Keep the drop default, run first.
-      return explicit[MISSING_VALUES_HANDLER] ? explicit : { ...dropDefault, ...explicit };
+      if (explicit[MISSING_VALUES_HANDLER]) return explicit;
+      return dropDefault ? { ...dropDefault, ...explicit } : explicit;
     }
 
-    return variables.length ? dropDefault : null;
+    return dropDefault;
   }
 
   private normalizePreprocessingConfig(value: unknown): PreprocessingConfig | null {
@@ -1705,7 +1811,9 @@ export class AnalysisStudioService {
     this.availableDatasets.set([]);
     this.selectedDataModel.set(null);
     this.selectedDatasetsSignal.set([]);
-    this.selectedVariablesSignal.set([]);
+    // Through setVariables so the transformation cascade runs: steps sourced from
+    // the cleared pool must not survive into a later session with access restored.
+    this.setVariables([]);
     this.algorithmYSignal.set([]);
     this.algorithmXSignal.set([]);
     this.selectedFiltersSignal.set([]);

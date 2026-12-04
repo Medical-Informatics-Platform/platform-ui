@@ -110,7 +110,7 @@ describe('createZoomableCirclePacking unavailable variables', () => {
     container.remove();
   });
 
-  it('shows a partially available leaf in amber, keeps its clicks and names the datasets in the tooltip', () => {
+  it('shows a partially available leaf in grey, keeps its clicks and names the datasets in the tooltip', () => {
     const sex = circleFor('sex');
     expect(sex.getAttribute('fill')).toBe(PARTIAL_AVAILABILITY_FILL);
     expect(sex.getAttribute('fill-opacity')).toBe('1');

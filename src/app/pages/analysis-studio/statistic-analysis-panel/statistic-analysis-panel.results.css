@@ -512,6 +512,7 @@ button:disabled {
   gap: 10px;
   align-items: center;
   padding: 8px 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .transformation-rule-head {
@@ -734,6 +735,35 @@ app-kmeans-cluster-source.is-previewing {
    in the type chooser. The connector sits shorter here than between stages. */
 .transformation-graph > .pipeline-connector {
   height: 28px;
+}
+
+/* Signature: the derived-column spine runs on the icon-tile axis (1px card edge
+   + 18px header gutter + half the 30px tile), so the step cards read as nodes
+   on one pipeline instead of floating boxes. Child combinators only: the
+   graph's own connectors, never one nested inside a card body. */
+.transformation-graph > .pipeline-connector {
+  align-items: flex-start;
+}
+
+.transformation-graph > .pipeline-connector > .pipeline-connector-line {
+  left: 33px;
+}
+
+/* The arrow is 20px content + 2px borders per side (content-box), so its
+   margin puts the 24px-wide circle's center on the line's axis. */
+.transformation-graph > .pipeline-connector > .pipeline-connector-arrow {
+  margin-left: 22px;
+}
+
+@media (max-width: 768px) {
+  /* Mobile gutters drop to 12px, so the tile axis moves with them. */
+  .transformation-graph > .pipeline-connector > .pipeline-connector-line {
+    left: 27px;
+  }
+
+  .transformation-graph > .pipeline-connector > .pipeline-connector-arrow {
+    margin-left: 16px;
+  }
 }
 
 .transformation-rules-foot {

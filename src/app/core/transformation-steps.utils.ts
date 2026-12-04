@@ -1,8 +1,6 @@
 /**
  * One ordered list of column-creating preprocessing steps (categorical, K-means,
- * and the future PCA), replacing the per-name map the applied-preprocessing store
- * used to keep. Ports the Exaflow contract where every column-creating step is a
- * `*_column_creator` / `kmeans_cluster_creator` step in request order.
+ * and PCA), in request order.
  */
 
 import { AnalysisPreprocessingStep } from '../models/backend-algorithms.model';
@@ -17,9 +15,12 @@ export type CreatorName =
   | 'kmeans_cluster_creator'
   | 'pca_column_creator';
 
+/** Recognized in older analyses so unavailable outputs and their dependents can be identified. */
+export const RETIRED_STANDARD_SCALER = 'standard_scaler';
+
 export interface TransformationStep {
   id: string;
-  name: CreatorName;
+  name: CreatorName | typeof RETIRED_STANDARD_SCALER;
   parameters: Record<string, unknown>;
 }
 
@@ -33,6 +34,19 @@ export function newStepId(): string {
 
 export const CREATOR_NAMES: ReadonlySet<CreatorName> = new Set<CreatorName>([
   'categorical_column_creator',
+  'kmeans_cluster_creator',
+  'pca_column_creator',
+]);
+
+export function isStoredTransformationName(name: unknown): name is TransformationStep['name'] {
+  return name === RETIRED_STANDARD_SCALER || (typeof name === 'string' && CREATOR_NAMES.has(name as CreatorName));
+}
+
+/**
+ * Creators that compute on complete rows. Their source CDEs appear in `inputdata.variables`
+ * and gain a missing-value drop strategy unless a strategy was selected for them.
+ */
+export const ROW_DROP_CREATOR_NAMES: ReadonlySet<TransformationStep['name']> = new Set([
   'kmeans_cluster_creator',
   'pca_column_creator',
 ]);
@@ -62,6 +76,7 @@ export function stepSourceVariables(step: TransformationStep): string[] {
     if (Array.isArray(variables)) return variables.map((v) => String(v));
     return toArray(step.parameters['variables']);
   }
+  if (step.name === RETIRED_STANDARD_SCALER) return [];
   // pca_column_creator
   const base = step.parameters['reusable_preprocessing'] as
     | { base_parameters?: { variables?: unknown } }
@@ -78,6 +93,35 @@ export function stepOutputNames(step: TransformationStep): string[] {
 }
 
 /**
+ * Steps that survive a pool change: a step reading a removed variable is dropped
+ * whole, and so is every later step reading a dropped step's created column. A
+ * surviving step that writes the same output name again makes its columns
+ * available to later steps. Order and surviving step objects are preserved; the
+ * input array is returned unchanged when nothing is removed.
+ */
+export function pruneStepsForRemovedVariables(
+  steps: TransformationStep[],
+  removedCodes: ReadonlySet<string>,
+): TransformationStep[] {
+  if (!steps.length || !removedCodes.size) return steps;
+  const deadOutputs = new Set<string>();
+  const survivors: TransformationStep[] = [];
+  for (const step of steps) {
+    const outputs = stepOutputNames(step);
+    const readsDeadSource = stepSourceVariables(step)
+      .some((code) => removedCodes.has(code) || deadOutputs.has(code));
+    if (readsDeadSource) {
+      outputs.forEach((name) => deadOutputs.add(name));
+      continue;
+    }
+    // A surviving writer keeps its output names alive for later steps.
+    outputs.forEach((name) => deadOutputs.delete(name));
+    survivors.push(step);
+  }
+  return survivors.length === steps.length ? steps : survivors;
+}
+
+/**
  * Split backend preprocessing steps into the singleton steps (kept as a config map)
  * and the ordered column-creating transformations. Each transformation step gets a
  * fresh id so the store can reference it; the order is preserved exactly.
@@ -89,13 +133,13 @@ export function splitPreprocessingSteps(
   const transformations: TransformationStep[] = [];
 
   for (const step of steps) {
-    if (!CREATOR_NAMES.has(step.name as CreatorName)) {
+    if (!isStoredTransformationName(step.name)) {
       singletons[step.name] = step.parameters;
       continue;
     }
     transformations.push({
       id: newStepId(),
-      name: step.name as CreatorName,
+      name: step.name,
       parameters: step.parameters,
     });
   }

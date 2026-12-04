@@ -60,7 +60,7 @@ const pcaStepFallback: TransformationStep = {
 };
 
 describe('CREATOR_NAMES', () => {
-  it('covers the three column-creating steps', () => {
+  it('covers the column-creating steps', () => {
     expect([...CREATOR_NAMES].sort()).toEqual([
       'categorical_column_creator',
       'kmeans_cluster_creator',
@@ -200,4 +200,16 @@ describe('fitVariablePool / fitSelectedCodes', () => {
     expect(fitSelectedCodes(pool, new Set())).toEqual(['age']);
     expect(fitSelectedCodes(pool, new Set(['age', 'pca_pc1']))).toEqual(['pca_pc1']);
   });
+});
+
+it('keeps a retired scaler in the saved transformation order without exposing its sources', () => {
+  const { singletons, transformations } = splitPreprocessingSteps([
+    { name: 'standard_scaler', parameters: { new_column_names: ['age_scaled'], source_variables: ['age'] } },
+    pcaStepFallback,
+  ]);
+
+  expect(singletons).toEqual({});
+  expect(transformations.map((step) => step.name)).toEqual(['standard_scaler', 'pca_column_creator']);
+  expect(stepOutputNames(transformations[0])).toEqual(['age_scaled']);
+  expect(stepSourceVariables(transformations[0])).toEqual([]);
 });

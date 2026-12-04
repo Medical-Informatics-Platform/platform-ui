@@ -42,11 +42,9 @@ export async function openAgeAndSex(page: Page) {
 }
 
 export async function assignRole(page: Page, variable: string, role: 'Outcome' | 'Predictor') {
-  // The role band is either open ("Done") or folded ("+ Add"). Wait for one, then open it.
+  // The role band is always open in the current UI: every assignable variable is
+  // a row with a per-role radio. (The old "+ Add"/"Done" fold toggle is gone.)
   const band = page.locator('app-algorithm-role-assignment');
-  const add = band.getByRole('button', { name: '+ Add' });
-  await expect(add.or(band.getByRole('button', { name: 'Done' }))).toBeVisible();
-  if (await add.isVisible()) await add.click();
   await band.locator('li.row', { hasText: variable }).getByRole('radio', { name: role }).click();
   const slot = role === 'Outcome' ? 'outcome' : 'predictors';
   await expect(page.getByRole('button', { name: `Remove ${variable} from ${slot}` })).toBeVisible();

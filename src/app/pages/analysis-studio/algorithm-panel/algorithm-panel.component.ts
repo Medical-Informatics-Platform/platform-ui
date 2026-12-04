@@ -38,7 +38,7 @@ import { unavailableDatasetsFor, unavailableVariableTooltip } from '../../../cor
 
 type AlgorithmStudioSubstep = 'setup' | 'parameters';
 
-type AlgorithmRunRequirementKind = 'availability' | 'preprocessing';
+type AlgorithmRunRequirementKind = 'availability' | 'preprocessing' | 'unavailable-created-columns';
 
 interface AlgorithmRunRequirement {
   id: AlgorithmRunRequirementKind;
@@ -243,6 +243,15 @@ export class AlgorithmPanelComponent {
       });
     }
 
+    const unavailableCreated = this.unavailableCreatedColumnsReason();
+    if (unavailableCreated) {
+      requirements.push({
+        id: 'unavailable-created-columns',
+        message: unavailableCreated,
+        actionLabel: 'Go to preprocessing',
+      });
+    }
+
     return requirements;
   });
   readonly selectedAlgorithmCategory = computed(() => this.selectedAlgorithm()?.category?.trim() ?? '');
@@ -288,6 +297,15 @@ export class AlgorithmPanelComponent {
     ) return null;
     return 'Apply missing value preprocessing before running algorithms.';
   });
+  /**
+   * Blocks the run when a role (or a requestable step's source) depends on a created column
+   * whose creator step is unavailable. The request would send those codes as raw CDEs.
+   */
+  readonly unavailableCreatedColumnsReason = computed(() => {
+    const codes = this.analysisStudioService.unavailableCreatedColumnDependencies();
+    if (!codes.length) return null;
+    return `Columns ${codes.join(', ')} come from preprocessing steps the current catalog does not support. Remove them from the algorithm roles.`;
+  });
   private readonly formInvalid = signal(false);
   /**
    * "Remove variables not available in: …" when a variable the run uses (outcome, predictor
@@ -313,6 +331,7 @@ export class AlgorithmPanelComponent {
     !this.selectedAlgorithmUnavailable() &&
     !this.unavailableRunVariablesReason() &&
     !this.preprocessingRunBlockMessage() &&
+    !this.unavailableCreatedColumnsReason() &&
     !this.formInvalid()
   ));
   readonly runDisabledReason = computed(() => {
@@ -323,6 +342,8 @@ export class AlgorithmPanelComponent {
     if (unavailable) return unavailable;
     const preprocessing = this.preprocessingRunBlockMessage();
     if (preprocessing) return preprocessing;
+    const unavailableCreated = this.unavailableCreatedColumnsReason();
+    if (unavailableCreated) return unavailableCreated;
     if (this.formInvalid()) return 'Complete variable and algorithm selection to proceed';
     return 'Execute analysis';
   });

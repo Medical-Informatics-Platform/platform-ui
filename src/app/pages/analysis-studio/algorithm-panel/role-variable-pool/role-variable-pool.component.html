@@ -22,17 +22,20 @@
     <ul class="roster" aria-label="Unassigned variables">
       @for (node of filteredPool(); track node.code) {
       @let unavailable = unavailableTooltip(node);
-      <li class="row" [class.is-unavailable]="!!unavailable" [attr.aria-disabled]="unavailable ? true : null"
-        [attr.title]="unavailable || null">
+      <li class="row" [class.is-unavailable]="!!unavailable" [attr.title]="unavailable || null">
         <div class="var-main">
           <span class="var-name" [attr.title]="label(node)">{{ label(node) }}</span>
           <span class="var-type">{{ node.type }}</span>
           @if (isCreated(node)) {
           <span class="role-chip-created">created</span>
           }
+          @if (unavailable) {
+          <span class="sr-only" [attr.id]="'unavail-' + node.code">{{ unavailable }}</span>
+          }
         </div>
         <div class="roles modal-tabs role-tray" role="radiogroup" [attr.aria-label]="'Role for ' + label(node)"
-          [attr.aria-disabled]="unavailable ? true : null" (keydown)="onRoleKeydown($event, node)"
+          [attr.aria-disabled]="unavailable ? true : null"
+          [attr.aria-describedby]="unavailable ? 'unavail-' + node.code : null" (keydown)="onRoleKeydown($event, node)"
           [title]="unavailable || 'Click Outcome or Predictor on a row. Drag a chip between the slots to move it; × returns it to this list.'">
           <button type="button" role="radio" data-role="y" [class.active]="roleOf(node) === 'y'"
             [attr.aria-checked]="roleOf(node) === 'y'" [attr.aria-disabled]="unavailable ? true : null"

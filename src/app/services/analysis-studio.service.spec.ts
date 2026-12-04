@@ -1815,6 +1815,201 @@ describe('AnalysisStudioService', () => {
     expect(service.algorithmX()).toEqual([]);
   });
 
+  describe('created-column role pruning', () => {
+    const createdRole = (code: string) => [{ code, label: code, isCreatedColumn: true }];
+    const pcaParameters = { variables: ['age'], n_components: 1, new_column_names: ['age_pc'] };
+
+    it('drops a created-column role when its transformation step is removed', () => {
+      setCreators(service, 'pca_column_creator', [pcaParameters]);
+      service.setAlgorithmY(createdRole('age_pc'));
+
+      expect(service.algorithmY().map((variable) => variable.code)).toContain('age_pc');
+
+      service.removeTransformation('pca_column_creator-0');
+
+      expect(service.algorithmY()).toEqual([]);
+      expect(service.algorithmAssignableVariables().map((variable) => variable.code)).not.toContain('age_pc');
+    });
+
+    it('drops created-column roles when every transformation step is cleared', () => {
+      setCreators(service, 'pca_column_creator', [pcaParameters]);
+      service.setAlgorithmX(createdRole('age_pc'));
+
+      service.clearTransformations();
+
+      expect(service.algorithmX()).toEqual([]);
+    });
+
+    it('drops a created-column role when an upsert stops writing it', () => {
+      setCreators(service, 'pca_column_creator', [pcaParameters]);
+      service.setAlgorithmY(createdRole('age_pc'));
+
+      const accepted = service.upsertTransformation({
+        id: 'pca_column_creator-0',
+        name: 'pca_column_creator',
+        parameters: { ...pcaParameters, new_column_names: ['other_pc'] },
+      });
+
+      expect(accepted).toBe(true);
+      expect(service.algorithmY()).toEqual([]);
+    });
+
+    it('keeps CDE roles when a transformation step is removed', () => {
+      service.setVariables([{ code: 'age', label: 'Age' }]);
+      setCreators(service, 'pca_column_creator', [pcaParameters]);
+      service.setAlgorithmY([{ code: 'age', label: 'Age' }]);
+
+      service.removeTransformation('pca_column_creator-0');
+
+      expect(service.algorithmY().map((variable) => variable.code)).toEqual(['age']);
+    });
+
+    it('keeps hydrated created-column roles of a saved analysis without transformation steps', () => {
+      service.setAlgorithmY(createdRole('saved_pc'));
+
+      service.setVariables([{ code: 'age', label: 'Age' }]);
+
+      expect(service.algorithmY().map((variable) => variable.code)).toContain('saved_pc');
+    });
+  });
+
+  describe('transformation cascade on variable removal', () => {
+    const kmeansStep = (variables: string[]) => ({
+      id: 'kmeans-1',
+      name: 'kmeans_cluster_creator' as CreatorName,
+      parameters: {
+        variables,
+        k: 2,
+        enumeration_prefix: 'cluster_',
+        new_column_names: ['kmeans_cluster'],
+      },
+    });
+
+    it('removes a PCA step and its dependent K-means step when a source leaves the pool', () => {
+      service.setVariables([
+        { code: 'age', label: 'Age' } as any,
+        { code: 'bmi', label: 'BMI' } as any,
+      ]);
+      service.upsertTransformation({
+        id: 'pca-combined',
+        name: 'pca_column_creator',
+        parameters: { variables: ['age', 'bmi'], n_components: 1, new_column_names: ['combined_pc'] },
+      });
+      service.upsertTransformation(kmeansStep(['combined_pc']));
+      service.upsertTransformation({
+        id: 'pca-age',
+        name: 'pca_column_creator',
+        parameters: { variables: ['age'], n_components: 1, new_column_names: ['age_pc'] },
+      });
+      service.setAlgorithmX([{ code: 'age_pc', label: 'age_pc', isCreatedColumn: true }]);
+
+      // The independent PCA step and its assigned output survive.
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+
+      expect(service.appliedTransformations().map((step) => step.id)).toEqual(['pca-age']);
+      expect(service.algorithmX().map((variable) => variable.code)).toEqual(['age_pc']);
+      const persisted = JSON.parse(sessionStorage.getItem('__applied_transformations__') ?? '[]');
+      expect(persisted.map((step: any) => step.id)).toEqual(['pca-age']);
+    });
+
+    it('keeps every step when the removed variable is not a source', () => {
+      service.setVariables([
+        { code: 'age', label: 'Age' } as any,
+        { code: 'site', label: 'Site' } as any,
+      ]);
+      service.upsertTransformation(kmeansStep(['age']));
+      const before = service.appliedTransformations();
+
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+
+      expect(service.appliedTransformations()).toBe(before);
+    });
+
+    it('keeps every step when variables are only added or reordered', () => {
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+      service.upsertTransformation(kmeansStep(['age']));
+      const before = service.appliedTransformations();
+
+      service.setVariables([
+        { code: 'bmi', label: 'BMI' } as any,
+        { code: 'age', label: 'Age' } as any,
+      ]);
+
+      expect(service.appliedTransformations()).toBe(before);
+    });
+
+    it('removes sourced steps when the pool is cleared and keeps source-free steps', () => {
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+      service.upsertTransformation(kmeansStep(['age']));
+      service.upsertTransformation({
+        id: 'cat-1',
+        name: 'categorical_column_creator',
+        parameters: { new_column_names: ['grp'], strategy: 'filter_rules', rules: {} },
+      });
+
+      service.setVariables([]);
+
+      expect(service.appliedTransformations().map((step) => step.id)).toEqual(['cat-1']);
+    });
+
+    it('removes a categorical step when a rule field leaves the pool', () => {
+      service.setVariables([
+        { code: 'sex', label: 'Sex' } as any,
+        { code: 'age', label: 'Age' } as any,
+      ]);
+      service.upsertTransformation({
+        id: 'cat-1',
+        name: 'categorical_column_creator',
+        parameters: {
+          new_column_names: ['sex_group'],
+          strategy: 'filter_rules',
+          rules: {
+            m: {
+              condition: 'AND',
+              rules: [{ id: 'sex', field: 'sex', type: 'string', input: 'select', operator: 'equal', value: '1' }],
+            },
+          },
+        },
+      });
+
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+
+      expect(service.appliedTransformations()).toEqual([]);
+    });
+
+    it('clears transformations when the pathology access recovery resets the pool', () => {
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+      service.upsertTransformation(kmeansStep(['age']));
+
+      // The 403/404 data-model recovery clears the pool through setVariables.
+      service.loadAllDataModels().subscribe();
+      httpMock
+        .expectOne('/services/data-models')
+        .flush({ message: 'forbidden' }, { status: 403, statusText: 'Forbidden' });
+
+      expect(service.selectedVariables()).toEqual([]);
+      expect(service.appliedTransformations()).toEqual([]);
+      expect(sessionStorage.getItem('__applied_transformations__')).toEqual('[]');
+    });
+
+    it('does not touch steps applied after the pool change (hydration order)', () => {
+      service.setVariables([
+        { code: 'age', label: 'Age' } as any,
+        { code: 'old', label: 'Old' } as any,
+      ]);
+      service.upsertTransformation(kmeansStep(['old']));
+
+      // Hydration replaces the pool first; the stale step for 'old' is pruned.
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+      expect(service.appliedTransformations()).toEqual([]);
+
+      // Steps applied afterwards are not subject to an earlier pool change.
+      service.upsertTransformation(kmeansStep(['age']));
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+      expect(service.appliedTransformations().map((step) => step.id)).toEqual(['kmeans-1']);
+    });
+  });
+
   describe('kmeans_cluster_creator preprocessing', () => {
     const clusterFixture = (clusterVariables: string[]) => ({
       new_column_names: ['kmeans_cluster'] as [string],
@@ -1872,12 +2067,11 @@ describe('AnalysisStudioService', () => {
 
       expect(service.algorithmY().map((v) => v.code)).toEqual(['kmeans_cluster']);
 
-      setCreators(service, 'kmeans_cluster_creator', [clusterFixture(['a', 'b'])]);
-      service.clearTransformations();
+      service.setVariables([{ code: 'a', label: 'A' }]);
 
-      expect(service.appliedTransformations()).toEqual([]);
-      // Same contract as the transformation column: a synthetic role node stays
-      // assignable while it is assigned.
+      // No creator ever entered the store: a hydrated role node stays assignable
+      // (the assignable pool re-includes it). Removing a creator that wrote the
+      // column is a different contract — covered by "created-column role pruning".
       expect(service.algorithmY().map((v) => v.code)).toEqual(['kmeans_cluster']);
       expect(service.algorithmAssignableVariables().map((v) => v.code)).toContain('kmeans_cluster');
     });
@@ -2355,6 +2549,7 @@ describe('AnalysisStudioService', () => {
         },
       });
       service.upsertTransformation(categoricalStep);
+      service.setAlgorithmY([{ code: 'pca_a1', label: 'pca_a1', isCreatedColumn: true }]);
       // A catalog without pca_column_creator: the aggregation server is not deployed.
       service.loadBackendAlgorithms().subscribe();
       flushSpecifications(
@@ -2367,6 +2562,64 @@ describe('AnalysisStudioService', () => {
         .filter((step) => step.name !== 'missing_values_handler')
         .map((step) => step.parameters['new_column_names']);
       expect(creators).toEqual([['grp']]);
+      expect(service.unavailableCreatedColumnDependencies()).toEqual(['pca_a1']);
+    });
+
+    it('keeps a saved scaler unavailable even when the backend advertises it', () => {
+      const savedScaler = {
+        name: 'standard_scaler',
+        parameters: { source_variables: ['age'], new_column_names: ['age_scaled'] },
+      };
+
+      service.loadBackendAlgorithms().subscribe();
+      flushSpecifications([toAlgorithmSpec(mockRawAlgo)], [
+        { name: savedScaler.name, label: 'Standard Scaler', desc: '', parameters: {} },
+        { name: 'pca_column_creator', label: 'PCA', desc: '', parameters: {} },
+      ]);
+      expect(service.availableCreatorNames()).toEqual(['pca_column_creator']);
+      expect(service.hasPreprocessingSpec(savedScaler.name)).toBe(false);
+      expect(service.upsertTransformation({ id: 'new-scaler', ...savedScaler, name: 'standard_scaler' })).toBe(false);
+
+      service.hydrateFromBackendAnalysis({
+        uuid: 'saved-with-scaler',
+        name: 'Saved analysis',
+        created: '',
+        finished: '',
+        shared: false,
+        viewed: false,
+        status: 'success',
+        analysisRequest: {
+          inputdata: { data_model: 'dm:1', datasets: ['ds1'], variables: ['sex'] },
+          preprocessing: [
+            savedScaler,
+            { name: 'pca_column_creator', parameters: { new_column_names: ['pca_pc1'], n_components: 1, variables: ['age_scaled'] } },
+          ],
+          algorithm: { name: 'mock_algo', y: ['age_scaled'], x: ['sex'], parameters: {} },
+        },
+        createdBy: {
+          username: 'user',
+          fullname: 'User',
+          email: 'user@example.org',
+          subjectId: 'subject',
+          agreeNDA: true,
+        },
+      });
+      httpMock.expectOne('/services/data-models').flush([mockDataModel]);
+
+      const [retiredStep, dependentStep] = service.appliedTransformations();
+      expect(retiredStep.name).toBe(savedScaler.name);
+      expect(dependentStep.name).toBe('pca_column_creator');
+      expect(service.unavailableCreatedColumnDependencies()).toEqual(['age_scaled']);
+
+      const body = service.buildRequestBody('mock_algo');
+      const steps = (body.analysisRequest.preprocessing ?? []) as AnalysisPreprocessingStep[];
+      expect(steps.map((step) => step.name)).toEqual(['missing_values_handler']);
+      expect(body.analysisRequest.inputdata.variables).toEqual(['sex']);
+
+      service.removeTransformation(dependentStep.id);
+      service.removeTransformation(retiredStep.id);
+      expect(service.algorithmY()).toEqual([]);
+      expect(service.unavailableCreatedColumnDependencies()).toEqual([]);
     });
 
     it('types PCA columns numerical before the preprocessing catalog has loaded', () => {

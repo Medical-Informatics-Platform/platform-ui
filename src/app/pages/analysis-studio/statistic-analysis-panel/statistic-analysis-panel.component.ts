@@ -79,6 +79,7 @@ import {
 import { collectVariableCodes } from '../../../core/variable-availability.utils';
 import {
   CreatorName,
+  RETIRED_STANDARD_SCALER,
   TransformationStep,
   newStepId,
   stepOutputNames as stepOutputNamesOf,
@@ -148,7 +149,7 @@ interface TransformationColumnDraft {
   chosen?: boolean;
 }
 
-const CREATOR_CHOOSER_COPY: Record<CreatorName, { icon: string; title: string; subtitle: string }> = {
+const CREATOR_CHOOSER_COPY: Record<TransformationStep['name'], { icon: string; title: string; subtitle: string }> = {
   categorical_column_creator: {
     icon: 'fas fa-tags',
     title: 'Nominal column from rules',
@@ -163,6 +164,11 @@ const CREATOR_CHOOSER_COPY: Record<CreatorName, { icon: string; title: string; s
     icon: 'fas fa-chart-line',
     title: 'PCA component columns',
     subtitle: 'Project numerical variables onto principal components',
+  },
+  [RETIRED_STANDARD_SCALER]: {
+    icon: 'fas fa-sliders',
+    title: 'Standard Scaler',
+    subtitle: 'Unavailable',
   },
 };
 
@@ -784,7 +790,7 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
     return this.analysisStudioService.availableCreatorNames();
   }
 
-  creatorChooserCopy(kind: CreatorName): { icon: string; title: string; subtitle: string } {
+  creatorChooserCopy(kind: TransformationStep['name']): { icon: string; title: string; subtitle: string } {
     return CREATOR_CHOOSER_COPY[kind];
   }
 
@@ -792,7 +798,8 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
    * True when the editor should render for this creator. Empty specs before the catalog
    * loads are not "unavailable" — only loaded && missing means the deployment placeholder.
    */
-  isCreatorAvailable(name: CreatorName): boolean {
+  isCreatorAvailable(name: TransformationStep['name']): boolean {
+    if (name === RETIRED_STANDARD_SCALER) return false;
     if (!this.analysisStudioService.catalogLoaded()) return true;
     return this.analysisStudioService.hasPreprocessingSpec(name);
   }
@@ -4168,7 +4175,7 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
     ];
     const columnSet = new Set(columnCodes);
     // Same CDE set a run would send: filter fields + selected variables + K-means/PCA sources
-    // that are not earlier outputs. Created columns (pca_pc*, cluster codes) stay out.
+    // that are not earlier outputs. Created columns stay out.
     const sourceCodes = Array.from(
       new Set(
         [
