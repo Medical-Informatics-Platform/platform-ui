@@ -443,6 +443,20 @@
   background: color-mix(in srgb, var(--danger) 8%, white);
 }
 
+/* The station-card slot rule cannot reach projected buttons (emulated
+   encapsulation), so the header row's right gutter is owned here, scoped to
+   the header slot. 18px matches the header/body inset; 12px on mobile keeps
+   the flush action bar aligned. */
+.btn-remove-step-node[stationAction] {
+  margin-right: 18px;
+}
+
+@media (max-width: 768px) {
+  .btn-remove-step-node[stationAction] {
+    margin-right: 12px;
+  }
+}
+
 .pipeline-node-header {
   display: flex;
   align-items: center;

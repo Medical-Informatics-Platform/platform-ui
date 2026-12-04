@@ -1797,6 +1797,47 @@
                 ></app-station-action-bar>
                 }
               </app-station-card>
+              } @else if (step.name === 'standard_scaler') {
+              <app-station-card
+                collapsible
+                icon="fas fa-sliders"
+                [title]="stepTitle(step)"
+                description="Standardize numerical variables into new columns with pooled mean 0 and standard deviation 1."
+                [statusLabel]="stepStatus(step).label"
+                [status]="stepStatus(step).tone"
+                [open]="isCardOpen(step.id)"
+                (openChange)="toggleCardOpen(step.id, $event)">
+                <button
+                  type="button"
+                  class="btn-remove-step-node"
+                  stationAction
+                  [disabled]="!canRemoveTransformation(step.id)"
+                  [title]="removeTransformationTooltip(step.id)"
+                  (click)="removeTransformationDraft(step.id)">
+                  <i class="fas fa-trash-can" aria-hidden="true"></i>
+                  <span>Remove column</span>
+                </button>
+                @if (!stepOutputNames(step).length) {
+                <ng-container [ngTemplateOutlet]="howToStrip" [ngTemplateOutletContext]="{ $implicit: howTo.standardScaler }"></ng-container>
+                }
+                <app-standard-scaler-source
+                  [stepId]="step.id"
+                  [columnNameError]="kmeansColumnNameError"
+                  [canRemove]="canRemoveTransformation(step.id)"
+                  [removeTooltip]="removeTransformationTooltip(step.id)"
+                />
+                @if (stepOutputNames(step).length) {
+                <app-station-action-bar
+                  stationFooter
+                  flush
+                  tone="applied"
+                  applyLabel="Close"
+                  applyIcon="fas fa-times"
+                  applyVariant="quiet"
+                  (apply)="toggleCardOpen(step.id, false)"
+                ></app-station-action-bar>
+                }
+              </app-station-card>
               }
               </div>
               <div class="pipeline-connector" aria-hidden="true">

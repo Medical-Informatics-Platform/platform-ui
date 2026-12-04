@@ -13,6 +13,11 @@ function setCreators(service: AnalysisStudioService, name: CreatorName, creators
   creators.forEach((parameters, index) => service.upsertTransformation({ id: `${name}-${index}`, name, parameters }));
 }
 
+/** Parameters for one `standard_scaler` step: sources and the matching output names. */
+function scalerParameters(sources: string[], names: string[]): Record<string, unknown> {
+  return { source_variables: sources, new_column_names: names };
+}
+
 describe('AnalysisStudioService', () => {
   let service: AnalysisStudioService;
   let httpMock: HttpTestingController;
@@ -275,6 +280,26 @@ describe('AnalysisStudioService', () => {
                 type: 'real',
                 stattype: 'numerical',
                 column_count_param: 'n_components',
+                enumerations: null,
+              },
+            ],
+          },
+        },
+        {
+          name: 'standard_scaler',
+          label: 'Standard Scaler',
+          desc: '',
+          parameters: {
+            source_variables: { label: 'Source variables', desc: '', types: ['text'], required: true, multiple: true },
+            new_column_names: { label: 'New column names', desc: '', types: ['text'], required: true, multiple: true },
+          },
+          outputs: {
+            new_column_names_param: 'new_column_names',
+            columns: [
+              {
+                type: 'real',
+                stattype: 'numerical',
+                column_count_param: 'source_variables',
                 enumerations: null,
               },
             ],
@@ -1815,6 +1840,380 @@ describe('AnalysisStudioService', () => {
     expect(service.algorithmX()).toEqual([]);
   });
 
+  describe('standard_scaler preprocessing', () => {
+    it('resolves scaled columns into the assignable pool as numerical created columns', () => {
+      setCreators(service, 'standard_scaler', [scalerParameters(['age', 'sex'], ['age_scaled', 'sex_scaled'])]);
+
+      const created = service.algorithmAssignableVariables().filter((variable) => variable.isCreatedColumn);
+      expect(created.map((variable) => variable.code)).toEqual(['age_scaled', 'sex_scaled']);
+      // The list-referenced count (source_variables) expands one REAL column per source.
+      expect(created.every((variable) => variable.type === 'real')).toBe(true);
+    });
+
+    it('types nodes numerically when the list count is incomplete (resolver returns null)', () => {
+      setCreators(service, 'standard_scaler', [{ source_variables: [], new_column_names: ['orphan_scaled'] }]);
+
+      const node = service.algorithmAssignableVariables().find((variable) => variable.code === 'orphan_scaled');
+      expect(node?.isCreatedColumn).toBe(true);
+      expect(node?.type).toBe('real');
+    });
+
+    it('keeps the step in the request body and sends its CDE sources as inputdata variables', () => {
+      service.selectedDataModel.set(mockDataModel);
+      service.setSelectedDatasets(['ds1']);
+      setCreators(service, 'standard_scaler', [scalerParameters(['age'], ['age_scaled'])]);
+
+      const body = service.buildRequestBody('mock_algo');
+      const step = body.analysisRequest.preprocessing?.find(
+        (entry: AnalysisPreprocessingStep) => entry.name === 'standard_scaler',
+      );
+      expect(step?.parameters).toEqual({ source_variables: ['age'], new_column_names: ['age_scaled'] });
+      expect(body.analysisRequest.inputdata.variables).toEqual(expect.arrayContaining(['age']));
+    });
+
+    it('reads the applied step back through the name-keyed config view', () => {
+      setCreators(service, 'standard_scaler', [scalerParameters(['age'], ['age_scaled'])]);
+
+      expect(service.appliedPreprocessingConfig()?.['standard_scaler'])
+        .toEqual([{ source_variables: ['age'], new_column_names: ['age_scaled'] }]);
+    });
+
+    it('emits repeated scaler steps in order', () => {
+      service.selectedDataModel.set(mockDataModel);
+      service.setSelectedDatasets(['ds1']);
+      setCreators(service, 'standard_scaler', [
+        scalerParameters(['age'], ['age_scaled']),
+        scalerParameters(['sex'], ['sex_scaled']),
+      ]);
+
+      const body = service.buildRequestBody('mock_algo');
+      const steps = (body.analysisRequest.preprocessing as AnalysisPreprocessingStep[]).filter(
+        (entry) => entry.name === 'standard_scaler',
+      );
+      expect(steps.map((entry) => entry.parameters)).toEqual([
+        { source_variables: ['age'], new_column_names: ['age_scaled'] },
+        { source_variables: ['sex'], new_column_names: ['sex_scaled'] },
+      ]);
+    });
+
+    it('blocks replacing an upstream step while a scaler reads its column', () => {
+      service.upsertTransformation({
+        id: 'pca-1',
+        name: 'pca_column_creator',
+        parameters: { new_column_names: ['pca_pc1'], n_components: 1, variables: ['age'] },
+      });
+      service.upsertTransformation({
+        id: 'scaler-1',
+        name: 'standard_scaler',
+        parameters: { source_variables: ['pca_pc1'], new_column_names: ['pca_pc1_scaled'] },
+      });
+
+      // Keeping the output is fine...
+      expect(service.outputsInUse('pca-1', ['pca_pc1'])).toEqual([]);
+      // ...dropping it is not: the scaler reads pca_pc1 through source_variables.
+      expect(service.outputsInUse('pca-1', [])).toEqual(['pca_pc1']);
+
+      // Replacing the upstream step without its output is refused; the store is unchanged.
+      const before = service.appliedTransformations();
+      const accepted = service.upsertTransformation({
+        id: 'pca-1',
+        name: 'pca_column_creator',
+        parameters: { new_column_names: [], n_components: 0, variables: [] },
+      });
+      expect(accepted).toBe(false);
+      expect(service.appliedTransformations()).toBe(before);
+
+      // The scaler's own column has no dependents, so it is never blocked.
+      expect(service.outputsInUse('scaler-1', [])).toEqual([]);
+    });
+
+    it('never drops rows for scaler sources, even when no CDE variable is in the roles', () => {
+      service.selectedDataModel.set(mockDataModel);
+      service.setSelectedDatasets(['ds1']);
+      setCreators(service, 'standard_scaler', [scalerParameters(['age'], ['age_scaled'])]);
+      // The only outcome is a created column. The scaler reads its source CDE `age`, but
+      // exaflow fits it NaN-aware per source, so no `drop` strategy is injected: the run
+      // carries no handler, and regressions that require one are rejected by exaflow
+      // instead of silently dropping rows.
+      service.setAlgorithmY([{ code: 'age_scaled', label: 'age_scaled', isCreatedColumn: true }]);
+
+      const body = service.buildRequestBody('mock_algo');
+      const steps = body.analysisRequest.preprocessing as AnalysisPreprocessingStep[];
+      expect(steps.map((step) => step.name)).toContain('standard_scaler');
+      expect(steps.some((step) => step.name === 'missing_values_handler')).toBe(false);
+      // The source CDE still reaches inputdata.variables for the step's parameter enum.
+      expect(body.analysisRequest.inputdata.variables).toEqual(expect.arrayContaining(['age']));
+    });
+
+    it('keeps the drop default for CDE roles but never for scaler sources', () => {
+      service.selectedDataModel.set(mockDataModel);
+      service.setSelectedDatasets(['ds1']);
+      setCreators(service, 'standard_scaler', [scalerParameters(['age'], ['age_scaled'])]);
+      service.setAlgorithmY([{ code: 'age_scaled', label: 'age_scaled', isCreatedColumn: true }]);
+      service.setAlgorithmX([{ code: 'sex', label: 'Sex' }]);
+
+      const body = service.buildRequestBody('mock_algo');
+      const handler = (body.analysisRequest.preprocessing as AnalysisPreprocessingStep[]).find(
+        (step) => step.name === 'missing_values_handler',
+      );
+      // `sex` is a CDE role and keeps the drop default; the scaler's source `age` gets no
+      // strategy: dropping its rows would change the fitted distributions (exaflow's scaler
+      // ignores missing values per source while fitting).
+      expect(handler?.parameters).toEqual({ strategies: { sex: 'drop' } });
+    });
+
+    it('keeps an explicit missing-values strategy selected for a scaler source', () => {
+      service.selectedDataModel.set(mockDataModel);
+      service.setSelectedDatasets(['ds1']);
+      setCreators(service, 'standard_scaler', [scalerParameters(['age'], ['age_scaled'])]);
+      // Selected on the experiment: `mean` for the source CDE. The drop default must not override it.
+      service.setAppliedDescriptivePreprocessing({
+        missing_values_handler: { strategies: { age: 'mean' } },
+      });
+      service.setAlgorithmY([{ code: 'age_scaled', label: 'age_scaled', isCreatedColumn: true }]);
+
+      const body = service.buildRequestBody('mock_algo');
+      const handler = (body.analysisRequest.preprocessing as AnalysisPreprocessingStep[]).find(
+        (step) => step.name === 'missing_values_handler',
+      );
+      expect(handler?.parameters).toEqual({ strategies: { age: 'mean' } });
+    });
+
+    it('includes standard_scaler source CDEs in transformationSourceCodesForInput', () => {
+      service.selectedDataModel.set(mockDataModel);
+      service.setSelectedDatasets(['ds1']);
+      setCreators(service, 'standard_scaler', [scalerParameters(['age', 'sex'], ['age_scaled', 'sex_scaled'])]);
+
+      // The preview's input-variable collector must list every scaler source that can gain a
+      // missing-values strategy, or the handler would reference a variable absent from inputdata.
+      expect(service.transformationSourceCodesForInput()).toEqual(['age', 'sex']);
+    });
+
+    it('excludes a chained scaler source that is a created column and keeps the handler first', () => {
+      service.selectedDataModel.set(mockDataModel);
+      service.setSelectedDatasets(['ds1']);
+      service.upsertTransformation({
+        id: 'pca-1',
+        name: 'pca_column_creator',
+        parameters: { new_column_names: ['pca_pc1'], n_components: 1, variables: ['age'] },
+      });
+      service.upsertTransformation({
+        id: 'scaler-1',
+        name: 'standard_scaler',
+        parameters: { source_variables: ['pca_pc1'], new_column_names: ['pca_pc1_scaled'] },
+      });
+      service.setAlgorithmY([{ code: 'pca_pc1_scaled', label: 'pca_pc1_scaled', isCreatedColumn: true }]);
+
+      const body = service.buildRequestBody('mock_algo');
+      const steps = body.analysisRequest.preprocessing as AnalysisPreprocessingStep[];
+      const handlerIndex = steps.findIndex((step) => step.name === 'missing_values_handler');
+      const pcaIndex = steps.findIndex((step) => step.name === 'pca_column_creator');
+      const scalerIndex = steps.findIndex((step) => step.name === 'standard_scaler');
+      // Handler precedes both creators, and only the real CDE `age` gets a strategy: the
+      // scaler reads `pca_pc1`, a created column, which exaflow rejects as a strategy target.
+      expect(handlerIndex).toBeGreaterThanOrEqual(0);
+      expect(handlerIndex).toBeLessThan(pcaIndex);
+      expect(handlerIndex).toBeLessThan(scalerIndex);
+      expect(steps[handlerIndex].parameters).toEqual({ strategies: { age: 'drop' } });
+    });
+  });
+
+  describe('created-column role pruning', () => {
+    const createdRole = (code: string) => [{ code, label: code, isCreatedColumn: true }];
+
+    it('drops a created-column role when its transformation step is removed', () => {
+      setCreators(service, 'standard_scaler', [scalerParameters(['age'], ['age_scaled'])]);
+      service.setAlgorithmY(createdRole('age_scaled'));
+
+      expect(service.algorithmY().map((variable) => variable.code)).toContain('age_scaled');
+
+      service.removeTransformation('standard_scaler-0');
+
+      expect(service.algorithmY()).toEqual([]);
+      expect(service.algorithmAssignableVariables().map((variable) => variable.code)).not.toContain('age_scaled');
+    });
+
+    it('drops created-column roles when every transformation step is cleared', () => {
+      setCreators(service, 'standard_scaler', [scalerParameters(['age'], ['age_scaled'])]);
+      service.setAlgorithmX(createdRole('age_scaled'));
+
+      service.clearTransformations();
+
+      expect(service.algorithmX()).toEqual([]);
+    });
+
+    it('drops a created-column role when an upsert stops writing it', () => {
+      setCreators(service, 'standard_scaler', [scalerParameters(['age'], ['age_scaled'])]);
+      service.setAlgorithmY(createdRole('age_scaled'));
+
+      const accepted = service.upsertTransformation({
+        id: 'standard_scaler-0',
+        name: 'standard_scaler',
+        parameters: { source_variables: ['age'], new_column_names: [] },
+      });
+
+      expect(accepted).toBe(true);
+      expect(service.algorithmY()).toEqual([]);
+    });
+
+    it('keeps CDE roles when a transformation step is removed', () => {
+      service.setVariables([{ code: 'age', label: 'Age' }]);
+      setCreators(service, 'standard_scaler', [scalerParameters(['age'], ['age_scaled'])]);
+      service.setAlgorithmY([{ code: 'age', label: 'Age' }]);
+
+      service.removeTransformation('standard_scaler-0');
+
+      expect(service.algorithmY().map((variable) => variable.code)).toEqual(['age']);
+    });
+
+    it('keeps hydrated created-column roles of a saved analysis without transformation steps', () => {
+      service.setAlgorithmY(createdRole('ghost_scaled'));
+
+      service.setVariables([{ code: 'age', label: 'Age' }]);
+
+      expect(service.algorithmY().map((variable) => variable.code)).toContain('ghost_scaled');
+    });
+  });
+
+  describe('transformation cascade on variable removal', () => {
+    const kmeansStep = (variables: string[]) => ({
+      id: 'kmeans-1',
+      name: 'kmeans_cluster_creator' as CreatorName,
+      parameters: {
+        variables,
+        k: 2,
+        enumeration_prefix: 'cluster_',
+        new_column_names: ['kmeans_cluster'],
+      },
+    });
+
+    it('removes a kmeans step and its dependents when a cluster variable leaves the pool', () => {
+      service.setVariables([
+        { code: 'age', label: 'Age' } as any,
+        { code: 'bmi', label: 'BMI' } as any,
+      ]);
+      service.upsertTransformation(kmeansStep(['age', 'bmi']));
+      service.upsertTransformation({
+        id: 'scaler-cluster',
+        name: 'standard_scaler',
+        parameters: { source_variables: ['kmeans_cluster'], new_column_names: ['cluster_scaled'] },
+      });
+      service.upsertTransformation({
+        id: 'scaler-age',
+        name: 'standard_scaler',
+        parameters: { source_variables: ['age'], new_column_names: ['age_scaled'] },
+      });
+      service.setAlgorithmX([{ code: 'age_scaled', label: 'age_scaled', isCreatedColumn: true }]);
+
+      // Removing 'bmi' invalidates the kmeans step; the scaler reading its created
+      // column goes with it. The unrelated 'age' scaler survives, with its created
+      // column still assignable and assigned to x.
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+
+      expect(service.appliedTransformations().map((step) => step.id)).toEqual(['scaler-age']);
+      expect(service.algorithmX().map((variable) => variable.code)).toEqual(['age_scaled']);
+      const persisted = JSON.parse(sessionStorage.getItem('__applied_transformations__') ?? '[]');
+      expect(persisted.map((step: any) => step.id)).toEqual(['scaler-age']);
+    });
+
+    it('keeps every step when the removed variable is not a source', () => {
+      service.setVariables([
+        { code: 'age', label: 'Age' } as any,
+        { code: 'site', label: 'Site' } as any,
+      ]);
+      service.upsertTransformation(kmeansStep(['age']));
+      const before = service.appliedTransformations();
+
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+
+      expect(service.appliedTransformations()).toBe(before);
+    });
+
+    it('keeps every step when variables are only added or reordered', () => {
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+      service.upsertTransformation(kmeansStep(['age']));
+      const before = service.appliedTransformations();
+
+      service.setVariables([
+        { code: 'bmi', label: 'BMI' } as any,
+        { code: 'age', label: 'Age' } as any,
+      ]);
+
+      expect(service.appliedTransformations()).toBe(before);
+    });
+
+    it('removes sourced steps when the pool is cleared and keeps source-free steps', () => {
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+      service.upsertTransformation(kmeansStep(['age']));
+      service.upsertTransformation({
+        id: 'cat-1',
+        name: 'categorical_column_creator',
+        parameters: { new_column_names: ['grp'], strategy: 'filter_rules', rules: {} },
+      });
+
+      service.setVariables([]);
+
+      expect(service.appliedTransformations().map((step) => step.id)).toEqual(['cat-1']);
+    });
+
+    it('removes a categorical step when a rule field leaves the pool', () => {
+      service.setVariables([
+        { code: 'sex', label: 'Sex' } as any,
+        { code: 'age', label: 'Age' } as any,
+      ]);
+      service.upsertTransformation({
+        id: 'cat-1',
+        name: 'categorical_column_creator',
+        parameters: {
+          new_column_names: ['sex_group'],
+          strategy: 'filter_rules',
+          rules: {
+            m: {
+              condition: 'AND',
+              rules: [{ id: 'sex', field: 'sex', type: 'string', input: 'select', operator: 'equal', value: '1' }],
+            },
+          },
+        },
+      });
+
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+
+      expect(service.appliedTransformations()).toEqual([]);
+    });
+
+    it('clears transformations when the pathology access recovery resets the pool', () => {
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+      service.upsertTransformation(kmeansStep(['age']));
+
+      // The 403/404 data-model recovery clears the pool through setVariables.
+      service.loadAllDataModels().subscribe();
+      httpMock
+        .expectOne('/services/data-models')
+        .flush({ message: 'forbidden' }, { status: 403, statusText: 'Forbidden' });
+
+      expect(service.selectedVariables()).toEqual([]);
+      expect(service.appliedTransformations()).toEqual([]);
+      expect(sessionStorage.getItem('__applied_transformations__')).toEqual('[]');
+    });
+
+    it('does not touch steps applied after the pool change (hydration order)', () => {
+      service.setVariables([
+        { code: 'age', label: 'Age' } as any,
+        { code: 'old', label: 'Old' } as any,
+      ]);
+      service.upsertTransformation(kmeansStep(['old']));
+
+      // Hydration replaces the pool first; the stale step for 'old' is pruned.
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+      expect(service.appliedTransformations()).toEqual([]);
+
+      // Steps applied afterwards are not subject to an earlier pool change.
+      service.upsertTransformation(kmeansStep(['age']));
+      service.setVariables([{ code: 'age', label: 'Age' } as any]);
+      expect(service.appliedTransformations().map((step) => step.id)).toEqual(['kmeans-1']);
+    });
+  });
+
   describe('kmeans_cluster_creator preprocessing', () => {
     const clusterFixture = (clusterVariables: string[]) => ({
       new_column_names: ['kmeans_cluster'] as [string],
@@ -1872,12 +2271,11 @@ describe('AnalysisStudioService', () => {
 
       expect(service.algorithmY().map((v) => v.code)).toEqual(['kmeans_cluster']);
 
-      setCreators(service, 'kmeans_cluster_creator', [clusterFixture(['a', 'b'])]);
-      service.clearTransformations();
+      service.setVariables([{ code: 'a', label: 'A' }]);
 
-      expect(service.appliedTransformations()).toEqual([]);
-      // Same contract as the transformation column: a synthetic role node stays
-      // assignable while it is assigned.
+      // No creator ever entered the store: a hydrated role node stays assignable
+      // (the assignable pool re-includes it). Removing a creator that wrote the
+      // column is a different contract — covered by "created-column role pruning".
       expect(service.algorithmY().map((v) => v.code)).toEqual(['kmeans_cluster']);
       expect(service.algorithmAssignableVariables().map((v) => v.code)).toContain('kmeans_cluster');
     });
@@ -2369,6 +2767,41 @@ describe('AnalysisStudioService', () => {
       expect(creators).toEqual([['grp']]);
     });
 
+    it('keeps an inert scaler created column out of the request and flags the dangling role', () => {
+      service.selectedDataModel.set(mockDataModel);
+      service.setSelectedDatasets(['ds1']);
+      // Saved chain: the scaler creates age_scaled; the PCA step reads it.
+      service.upsertTransformation({
+        id: 'scaler-saved',
+        name: 'standard_scaler',
+        parameters: { source_variables: ['age'], new_column_names: ['age_scaled'] },
+      });
+      service.upsertTransformation({
+        id: 'pca-on-scaler',
+        name: 'pca_column_creator',
+        parameters: { new_column_names: ['pca_pc1'], n_components: 1, variables: ['age_scaled'] },
+      });
+      service.setAlgorithmY([{ code: 'age_scaled', label: 'age_scaled', isCreatedColumn: true }]);
+
+      // A catalog without standard_scaler: the scaler is inert, age_scaled is left out, and
+      // the PCA step that reads age_scaled is left out with it. The saved role would send
+      // age_scaled as a raw CDE, so the run gate must flag it instead.
+      service.loadBackendAlgorithms().subscribe();
+      flushSpecifications(
+        [toAlgorithmSpec(mockRawAlgo)],
+        [{ name: 'categorical_column_creator', label: '', desc: '', parameters: {} }],
+      );
+
+      expect(service.unavailableCreatedColumnDependencies()).toEqual(['age_scaled']);
+
+      const body = service.buildRequestBody('mock_algo');
+      const steps = (body.analysisRequest.preprocessing ?? []) as AnalysisPreprocessingStep[];
+      expect(steps.map((step) => step.name)).not.toContain('standard_scaler');
+      expect(steps.map((step) => step.name)).not.toContain('pca_column_creator');
+      expect(body.analysisRequest.inputdata.variables).not.toContain('age_scaled');
+      expect(body.analysisRequest.inputdata.variables).not.toContain('pca_pc1');
+    });
+
     it('types PCA columns numerical before the preprocessing catalog has loaded', () => {
       service.upsertTransformation({
         id: 'pca-x',
@@ -2438,5 +2871,71 @@ describe('AnalysisStudioService', () => {
       expect(service.upsertTransformation({ ...pcaAStep })).toBe(true);
       expect(service.appliedTransformations()).toBe(before);
     });
+  });
+});
+
+describe('AnalysisStudioService with an old exaflow catalog (no standard_scaler spec)', () => {
+  let service: AnalysisStudioService;
+  let httpMock: HttpTestingController;
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    TestBed.configureTestingModule({
+      imports: [HttpClientTestingModule],
+      providers: [provideZonelessChangeDetection(), SessionStorageService, ErrorService],
+    });
+
+    service = TestBed.inject(AnalysisStudioService);
+    httpMock = TestBed.inject(HttpTestingController);
+
+    httpMock.expectOne('/services/specifications/inputdata').flush({
+      data_model: { label: '', desc: '', types: ['text'], required: true },
+      datasets: { label: '', desc: '', types: ['text'], required: true },
+      filters: { label: '', desc: '', types: ['jsonObject'], required: false },
+      variables: { label: '', desc: '', types: ['real', 'int', 'text'], required: true, min_count: 1 },
+    });
+    // Pre-fe651d2c5 exaflow: the preprocessing catalog has no standard_scaler entry.
+    httpMock.expectOne('/services/specifications/preprocessing').flush([
+      {
+        name: 'pca_column_creator',
+        label: 'PCA Column Creator',
+        desc: '',
+        parameters: {},
+        outputs: {
+          new_column_names_param: 'new_column_names',
+          columns: [
+            { type: 'real', stattype: 'numerical', column_count_param: 'n_components', enumerations: null },
+          ],
+        },
+      },
+    ]);
+    httpMock.expectOne('/services/specifications/algorithms').flush([]);
+  });
+
+  afterEach(() => {
+    httpMock.verify();
+    sessionStorage.clear();
+  });
+
+  it('hides the standard_scaler creator when the catalog does not know it', () => {
+    expect(service.hasPreprocessingSpec('standard_scaler')).toBe(false);
+    expect(service.availableCreatorNames()).not.toContain('standard_scaler');
+  });
+
+  it('keeps a saved standard_scaler step in the store but inert when the catalog is old', () => {
+    service.upsertTransformation({
+      id: 'scaler-saved',
+      name: 'standard_scaler',
+      parameters: { source_variables: ['age'], new_column_names: ['age_scaled'] },
+    });
+
+    // The stage UI keeps the stored step (it renders as Unavailable).
+    expect(service.appliedTransformations().map((step) => step.name)).toContain('standard_scaler');
+    // An old catalog hides the creator...
+    expect(service.hasPreprocessingSpec('standard_scaler')).toBe(false);
+    expect(service.availableCreatorNames()).not.toContain('standard_scaler');
+    // ...and emits no assignable node: requestableTransformations() keeps the
+    // unknown step out of the pool and out of the request instead of crashing.
+    expect(service.algorithmAssignableVariables().some((variable) => variable.code === 'age_scaled')).toBe(false);
   });
 });

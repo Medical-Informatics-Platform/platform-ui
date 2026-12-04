@@ -46,6 +46,7 @@ import { StationActionBarComponent } from '../shared/station-action-bar/station-
 import { StationCardComponent, StationStatus } from '../shared/station-card/station-card.component';
 import { KMeansClusterSourceComponent } from './kmeans-cluster-source/kmeans-cluster-source.component';
 import { PcaColumnSourceComponent } from './pca-column-source/pca-column-source.component';
+import { StandardScalerSourceComponent } from './standard-scaler-source/standard-scaler-source.component';
 import {
   kmeansCreatorClusterChoices,
   kmeansCreatorVariables,
@@ -163,6 +164,11 @@ const CREATOR_CHOOSER_COPY: Record<CreatorName, { icon: string; title: string; s
     icon: 'fas fa-chart-line',
     title: 'PCA component columns',
     subtitle: 'Project numerical variables onto principal components',
+  },
+  standard_scaler: {
+    icon: 'fas fa-sliders',
+    title: 'Standard scaler columns',
+    subtitle: 'Standardize numerical variables — pooled mean 0, standard deviation 1 — as new columns',
   },
 };
 
@@ -282,7 +288,7 @@ export interface DescriptiveProgressState {
 
 @Component({
   selector: 'app-statistic-analysis-panel',
-  imports: [ChartRendererComponent, HistogramComponent, FormsModule, NgTemplateOutlet, FilterConfigModalComponent, StationActionBarComponent, StationCardComponent, KMeansClusterSourceComponent, PcaColumnSourceComponent],
+  imports: [ChartRendererComponent, HistogramComponent, FormsModule, NgTemplateOutlet, FilterConfigModalComponent, StationActionBarComponent, StationCardComponent, KMeansClusterSourceComponent, PcaColumnSourceComponent, StandardScalerSourceComponent],
   templateUrl: './statistic-analysis-panel.component.html',
   // Order is the cascade: shell + pipeline canvas, then preprocessing stations,
   // then shared controls / result surfaces + responsive overrides. Concatenated in this order.
@@ -1041,7 +1047,7 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
   }
 
   /** "How to use" strip copy per expanded stage; K-means is projected into its card. */
-  readonly howTo: Record<'source' | 'filters' | 'setup' | 'transformation' | 'kmeans' | 'pca', { steps: string[]; note: string }> = {
+  readonly howTo: Record<'source' | 'filters' | 'setup' | 'transformation' | 'kmeans' | 'pca' | 'standardScaler', { steps: string[]; note: string }> = {
     source: {
       steps: ['Pick a variable on the left', 'Switch between Table, Charts and Histogram', 'Note gaps or odd ranges — fix them in the steps below'],
       note: 'Read only — this preview never changes the data or the run.',
@@ -1065,6 +1071,10 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
     pca: {
       steps: ['Choose the variables to combine', 'Run the PCA report and pick the components', 'Name the columns and add them'],
       note: 'No saved PCA analysis is needed. Rows missing any chosen variable are left out. A finished PCA run can be reused if it used the same data model, datasets and filters.',
+    },
+    standardScaler: {
+      steps: ['Choose the numerical variables to standardize', 'Name each scaled column', 'Add them — the source columns stay in the run'],
+      note: 'Scaling pools means and standard deviations across sites without sharing raw records. Missing values are ignored while fitting and stay missing in the scaled columns.',
     },
   };
 
@@ -4167,8 +4177,8 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
       ...kmeansEntries.map((entry) => entry.code),
     ];
     const columnSet = new Set(columnCodes);
-    // Same CDE set a run would send: filter fields + selected variables + K-means/PCA sources
-    // that are not earlier outputs. Created columns (pca_pc*, cluster codes) stay out.
+    // Same CDE set a run would send: filter fields + selected variables + K-means/PCA/scaler
+    // sources that are not earlier outputs. Created columns (pca_pc*, *_scaled) stay out.
     const sourceCodes = Array.from(
       new Set(
         [

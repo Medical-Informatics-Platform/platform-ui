@@ -207,3 +207,105 @@ describe('resolvePreprocessingOutputs', () => {
     expect(cols[2].enumerations.map((e) => e.code)).toEqual(['lo', 'hi']);
   });
 });
+
+const SCALER_OUTPUTS: PreprocessingOutputs = {
+  new_column_names_param: 'new_column_names',
+  columns: [
+    {
+      type: 'real',
+      stattype: 'numerical',
+      column_count_param: 'source_variables',
+      enumerations: null,
+    },
+  ],
+};
+
+const SCALER_PARAM_SPECS = {
+  source_variables: { multiple: true },
+  new_column_names: { multiple: true },
+};
+
+describe('resolvePreprocessingOutputs — list-referenced counts', () => {
+  it('expands by the length of a multiple parameter list', () => {
+    expect(
+      resolvePreprocessingOutputs(
+        SCALER_OUTPUTS,
+        { source_variables: ['crp', 'subjectage'], new_column_names: ['crp_scaled', 'age_scaled'] },
+        SCALER_PARAM_SPECS,
+      ),
+    ).toEqual([
+      { code: 'crp_scaled', type: 'real', stattype: 'numerical', enumerations: [] },
+      { code: 'age_scaled', type: 'real', stattype: 'numerical', enumerations: [] },
+    ]);
+  });
+
+  it('accepts the string-serialized multiple flag', () => {
+    expect(
+      resolvePreprocessingOutputs(
+        SCALER_OUTPUTS,
+        { source_variables: ['crp'], new_column_names: ['crp_scaled'] },
+        { source_variables: { multiple: 'true' } },
+      )?.length,
+    ).toBe(1);
+  });
+
+  it('returns null for an empty or non-list value behind a multiple parameter', () => {
+    expect(
+      resolvePreprocessingOutputs(
+        SCALER_OUTPUTS,
+        { source_variables: [], new_column_names: [] },
+        SCALER_PARAM_SPECS,
+      ),
+    ).toBeNull();
+    expect(
+      resolvePreprocessingOutputs(
+        SCALER_OUTPUTS,
+        { source_variables: 'crp', new_column_names: ['crp_scaled'] },
+        SCALER_PARAM_SPECS,
+      ),
+    ).toBeNull();
+  });
+
+  it('never interchanges a scalar value with a list parameter', () => {
+    expect(
+      resolvePreprocessingOutputs(
+        SCALER_OUTPUTS,
+        { source_variables: 2, new_column_names: ['a', 'b'] },
+        SCALER_PARAM_SPECS,
+      ),
+    ).toBeNull();
+  });
+
+  it('keeps rejecting arrays for scalar count parameters', () => {
+    expect(
+      resolvePreprocessingOutputs(
+        PCA_OUTPUTS,
+        { n_components: [2], new_column_names: ['a', 'b'] },
+        { n_components: { multiple: false } },
+      ),
+    ).toBeNull();
+  });
+
+  it('keeps scalar behavior when no parameter specs are supplied', () => {
+    expect(
+      resolvePreprocessingOutputs(PCA_OUTPUTS, { n_components: 2, new_column_names: ['a', 'b'] }),
+    ).toHaveLength(2);
+  });
+
+  it('sums fixed and list-referenced widths in declaration order', () => {
+    const outputs: PreprocessingOutputs = {
+      new_column_names_param: 'new_column_names',
+      columns: [
+        { type: 'real', stattype: 'numerical', column_count_param: null, enumerations: null },
+        { type: 'real', stattype: 'numerical', column_count_param: 'source_variables', enumerations: null },
+      ],
+    };
+    expect(
+      resolvePreprocessingOutputs(
+        outputs,
+        { source_variables: ['a', 'b', 'c'], new_column_names: ['fixed', 'a_s', 'b_s', 'c_s'] },
+        SCALER_PARAM_SPECS,
+      )?.map((column) => column.code),
+    ).toEqual(['fixed', 'a_s', 'b_s', 'c_s']);
+  });
+});

@@ -60,11 +60,12 @@ const pcaStepFallback: TransformationStep = {
 };
 
 describe('CREATOR_NAMES', () => {
-  it('covers the three column-creating steps', () => {
+  it('covers the column-creating steps', () => {
     expect([...CREATOR_NAMES].sort()).toEqual([
       'categorical_column_creator',
       'kmeans_cluster_creator',
       'pca_column_creator',
+      'standard_scaler',
     ]);
   });
 });
@@ -199,5 +200,31 @@ describe('fitVariablePool / fitSelectedCodes', () => {
     const pool = fitVariablePool(steps, 'km', candidates);
     expect(fitSelectedCodes(pool, new Set())).toEqual(['age']);
     expect(fitSelectedCodes(pool, new Set(['age', 'pca_pc1']))).toEqual(['pca_pc1']);
+  });
+});
+
+describe('standard_scaler creator', () => {
+  const scalerStep: TransformationStep = {
+    id: 's1',
+    name: 'standard_scaler',
+    parameters: {
+      new_column_names: ['crp_scaled', 'age_scaled'],
+      source_variables: ['crp', 'subjectage'],
+    },
+  };
+
+  it('is a known creator name', () => {
+    expect(CREATOR_NAMES.has('standard_scaler')).toBe(true);
+  });
+
+  it('reads its source variables from source_variables', () => {
+    expect(stepSourceVariables(scalerStep)).toEqual(['crp', 'subjectage']);
+  });
+
+  it('splits into ordered transformations, not singletons', () => {
+    const { singletons, transformations } = splitPreprocessingSteps([scalerStep]);
+    expect(Object.keys(singletons)).toEqual([]);
+    expect(transformations).toHaveLength(1);
+    expect(transformations[0]?.name).toBe('standard_scaler');
   });
 });

@@ -1,8 +1,8 @@
 /**
  * One ordered list of column-creating preprocessing steps (categorical, K-means,
- * and the future PCA), replacing the per-name map the applied-preprocessing store
- * used to keep. Ports the Exaflow contract where every column-creating step is a
- * `*_column_creator` / `kmeans_cluster_creator` step in request order.
+ * PCA, and the standard scaler), replacing the per-name map the applied-preprocessing
+ * store used to keep. Ports the Exaflow contract where every column-creating step is a
+ * `*_column_creator` / `kmeans_cluster_creator` / `standard_scaler` step in request order.
  */
 
 import { AnalysisPreprocessingStep } from '../models/backend-algorithms.model';
@@ -15,7 +15,8 @@ export type PreprocessingConfig = Record<string, unknown>;
 export type CreatorName =
   | 'categorical_column_creator'
   | 'kmeans_cluster_creator'
-  | 'pca_column_creator';
+  | 'pca_column_creator'
+  | 'standard_scaler';
 
 export interface TransformationStep {
   id: string;
@@ -35,12 +36,40 @@ export const CREATOR_NAMES: ReadonlySet<CreatorName> = new Set<CreatorName>([
   'categorical_column_creator',
   'kmeans_cluster_creator',
   'pca_column_creator',
+  'standard_scaler',
+]);
+
+/**
+ * Creators whose `stepSourceVariables` are data CDEs the run reads, unlike
+ * `categorical_column_creator`, whose sources are filter fields handled elsewhere. The
+ * input-variable collector must list them: every CDE a step reads has to appear in
+ * `inputdata.variables` or exaflow cannot resolve the step's parameters.
+ */
+export const DATA_CDE_CREATOR_NAMES: ReadonlySet<CreatorName> = new Set<CreatorName>([
+  'kmeans_cluster_creator',
+  'pca_column_creator',
+  'standard_scaler',
+]);
+
+/**
+ * The {@link DATA_CDE_CREATOR_NAMES} subset whose new CDE sources gain a `drop` strategy in
+ * the missing-values step: K-means and PCA compute on complete rows, and the injected
+ * strategies also keep a handler present (non-blank) when every role is a created column.
+ * `standard_scaler` is deliberately absent: exaflow fits it from pooled sufficient
+ * statistics that ignore missing values per source ("missing values are ignored during
+ * fitting and remain missing in the output"), so dropping its source rows would change
+ * the fitted distributions and contradict the documented behaviour. Its sources still
+ * appear in `inputdata.variables` via {@link DATA_CDE_CREATOR_NAMES}.
+ */
+export const ROW_DROP_CREATOR_NAMES: ReadonlySet<CreatorName> = new Set<CreatorName>([
+  'kmeans_cluster_creator',
+  'pca_column_creator',
 ]);
 
 /**
  * Field codes a step reads from: for a categorical step the CDEs referenced inside its rule
  * filters (not the rule keys, which are enumeration labels); for K-means/PCA the clustering
- * variables.
+ * variables; for the standard scaler its source variables.
  */
 export function stepSourceVariables(step: TransformationStep): string[] {
   if (step.name === 'categorical_column_creator') {
@@ -62,6 +91,9 @@ export function stepSourceVariables(step: TransformationStep): string[] {
     if (Array.isArray(variables)) return variables.map((v) => String(v));
     return toArray(step.parameters['variables']);
   }
+  if (step.name === 'standard_scaler') {
+    return toArray(step.parameters['source_variables']);
+  }
   // pca_column_creator
   const base = step.parameters['reusable_preprocessing'] as
     | { base_parameters?: { variables?: unknown } }
@@ -75,6 +107,35 @@ export function stepSourceVariables(step: TransformationStep): string[] {
 export function stepOutputNames(step: TransformationStep): string[] {
   const names = step.parameters['new_column_names'];
   return Array.isArray(names) ? names.map((name) => String(name)) : [];
+}
+
+/**
+ * Steps that survive a pool change: a step reading a removed variable is dropped
+ * whole, and so is every later step reading a dropped step's created column. A
+ * surviving step that writes the same output name again makes its columns
+ * available to later steps. Order and surviving step objects are preserved; the
+ * input array is returned unchanged when nothing is removed.
+ */
+export function pruneStepsForRemovedVariables(
+  steps: TransformationStep[],
+  removedCodes: ReadonlySet<string>,
+): TransformationStep[] {
+  if (!steps.length || !removedCodes.size) return steps;
+  const deadOutputs = new Set<string>();
+  const survivors: TransformationStep[] = [];
+  for (const step of steps) {
+    const outputs = stepOutputNames(step);
+    const readsDeadSource = stepSourceVariables(step)
+      .some((code) => removedCodes.has(code) || deadOutputs.has(code));
+    if (readsDeadSource) {
+      outputs.forEach((name) => deadOutputs.add(name));
+      continue;
+    }
+    // A surviving writer keeps its output names alive for later steps.
+    outputs.forEach((name) => deadOutputs.delete(name));
+    survivors.push(step);
+  }
+  return survivors.length === steps.length ? steps : survivors;
 }
 
 /**

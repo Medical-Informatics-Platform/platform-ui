@@ -71,7 +71,10 @@ describe('RoleVariablePoolComponent', () => {
       .find((item) => item.textContent?.includes('Sex'))!;
     const outcome = sexRow.querySelector('button[data-role="y"]') as HTMLButtonElement;
     expect(sexRow.classList).toContain('is-unavailable');
+    expect(sexRow.getAttribute('aria-disabled')).toBeNull();
+    expect(sexRow.querySelector('.sr-only')?.textContent).toContain('Not available in: Dataset B');
     expect(outcome.getAttribute('aria-disabled')).toBe('true');
+    expect(sexRow.querySelector('.role-tray')?.getAttribute('aria-describedby')).toBe('unavail-sex');
     outcome.click();
     expect(emitted.length).toBe(1); // no new emission for the unavailable row
   });

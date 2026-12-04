@@ -4,6 +4,14 @@
  * Ports `resolve_output_metadata` from exaflow
  * `exaflow/algorithms/utils/output_specifications.py`. Unlike the Python
  * worker, this returns `null` for incomplete parameters instead of raising.
+ *
+ * A `column_count_param` reference repeats its column by the referenced
+ * parameter's value: a scalar integer repeats by that positive value, and a
+ * parameter declared `multiple: true` repeats by the length of its supplied
+ * nonempty list (exaflow "derive preprocessing output counts from list
+ * parameters"). Scalar integers and lists are not interchangeable; callers
+ * pass the step's parameter specifications so the resolver can tell which
+ * rule applies.
  */
 
 export interface PreprocessingOutputEnumerations {
@@ -41,9 +49,20 @@ function positiveCount(source: unknown): number | null {
   return source;
 }
 
+/**
+ * Whether a referenced count parameter is declared as a list. The backend may
+ * serialize booleans as `"true"`/`"false"` strings, same as algorithm-mappers.
+ */
+function isMultipleParameter(spec: { multiple?: boolean | string } | null | undefined): boolean {
+  const value = spec?.multiple;
+  if (typeof value === 'boolean') return value;
+  return String(value ?? '').trim().toLowerCase() === 'true';
+}
+
 export function resolvePreprocessingOutputs(
   outputs: PreprocessingOutputs,
   parameters: Record<string, unknown>,
+  parameterSpecs?: Record<string, { multiple?: boolean | string } | null | undefined> | null,
 ): DerivedColumn[] | null {
   if (outputs === null || outputs === undefined) {
     return null;
@@ -54,8 +73,18 @@ export function resolvePreprocessingOutputs(
   for (const column of outputs.columns) {
     if (column.column_count_param === null || column.column_count_param === undefined) {
       widths.push(1);
+      continue;
+    }
+    const source = parameters[column.column_count_param];
+    if (isMultipleParameter(parameterSpecs?.[column.column_count_param])) {
+      // A list-referenced count repeats by the list length; an empty or
+      // non-list value is incomplete, never a fallback to a default.
+      if (!Array.isArray(source) || source.length === 0) {
+        return null;
+      }
+      widths.push(source.length);
     } else {
-      const count = positiveCount(parameters[column.column_count_param]);
+      const count = positiveCount(source);
       if (count === null) {
         return null;
       }

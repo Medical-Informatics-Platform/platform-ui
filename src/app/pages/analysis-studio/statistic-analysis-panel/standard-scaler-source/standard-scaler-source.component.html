@@ -1,0 +1,67 @@
+<section class="standard-scaler-source">
+  @if (applied(); as scaler) {
+  <div class="standard-scaler-source-applied">
+    <span class="standard-scaler-source-applied-code">{{ scaler.new_column_names.join(', ') }}</span>
+    <span class="standard-scaler-source-applied-detail">
+      {{ scaler.source_variables.length }} scaled column{{ scaler.source_variables.length === 1 ? '' : 's' }}
+      from {{ scaler.source_variables.join(', ') }}
+    </span>
+    <button
+      type="button"
+      class="standard-scaler-source-remove"
+      [disabled]="!canRemove()"
+      [title]="removeTooltip()"
+      (click)="remove()">Remove</button>
+  </div>
+  } @else {
+  <div class="scaler-step">
+    <div class="scaler-step-head">
+      <span class="scaler-step-number">1</span>Choose the numerical variables to standardize
+    </div>
+
+    @if (sourcePool().length === 0) {
+    <p class="scaler-note">No numerical variables in this analysis yet.</p>
+    } @else {
+    <div class="scaler-vars">
+      @for (variable of sourcePool(); track variable.code) {
+      <button type="button" class="scaler-var"
+              [class.is-selected]="validSources().includes(variable.code)"
+              [attr.aria-pressed]="validSources().includes(variable.code)"
+              (click)="toggleSource(variable.code)">
+        <i class="fas" [class.fa-check]="validSources().includes(variable.code)" [class.fa-plus]="!validSources().includes(variable.code)" aria-hidden="true"></i>
+        {{ variable.label || variable.code }}
+      </button>
+      }
+    </div>
+    }
+  </div>
+
+  @if (validSources().length) {
+  <div class="scaler-step">
+    <div class="scaler-step-head">
+      <span class="scaler-step-number">2</span>Name the scaled columns
+    </div>
+    @for (code of validSources(); track code) {
+    <div class="scaler-field">
+      <label [attr.for]="'scaler-name-' + stepId() + '-' + code">{{ code }}</label>
+      <input [id]="'scaler-name-' + stepId() + '-' + code" type="text"
+             [ngModel]="columnNameFor(code)"
+             (ngModelChange)="setColumnName(code, $event)"
+             [placeholder]="'e.g. ' + defaultNameFor(code)" />
+    </div>
+    }
+  </div>
+  }
+
+  @if (error()) {
+  <p class="scaler-error" role="alert">{{ error() }}</p>
+  }
+
+  <button type="button" class="scaler-apply"
+          [disabled]="!canApply()"
+          (click)="apply()">
+    <i class="fas fa-check" aria-hidden="true"></i>
+    Add scaled columns
+  </button>
+  }
+</section>

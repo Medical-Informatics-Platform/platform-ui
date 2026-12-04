@@ -572,6 +572,27 @@ export async function installAnalysisStudioApi(page: Page): Promise<StudioApi> {
             ],
           },
         },
+        {
+          name: 'standard_scaler',
+          label: 'Standard Scaler',
+          desc: 'Create standardized numerical columns.',
+          order: 6,
+          parameters: {
+            source_variables: { label: 'Source variables', desc: '', types: ['text'], required: true, multiple: true },
+            new_column_names: { label: 'New column names', desc: '', types: ['text'], required: true, multiple: true },
+          },
+          outputs: {
+            new_column_names_param: 'new_column_names',
+            columns: [
+              {
+                type: 'real',
+                stattype: 'numerical',
+                column_count_param: 'source_variables',
+                enumerations: null,
+              },
+            ],
+          },
+        },
       ]);
     }
 

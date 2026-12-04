@@ -42,11 +42,9 @@ export async function openAgeAndSex(page: Page) {
 }
 
 export async function assignRole(page: Page, variable: string, role: 'Outcome' | 'Predictor') {
-  // The role band is either open ("Done") or folded ("+ Add"). Wait for one, then open it.
+  // The role band is always open in the current UI: every assignable variable is
+  // a row with a per-role radio. (The old "+ Add"/"Done" fold toggle is gone.)
   const band = page.locator('app-algorithm-role-assignment');
-  const add = band.getByRole('button', { name: '+ Add' });
-  await expect(add.or(band.getByRole('button', { name: 'Done' }))).toBeVisible();
-  if (await add.isVisible()) await add.click();
   await band.locator('li.row', { hasText: variable }).getByRole('radio', { name: role }).click();
   const slot = role === 'Outcome' ? 'outcome' : 'predictors';
   await expect(page.getByRole('button', { name: `Remove ${variable} from ${slot}` })).toBeVisible();
@@ -270,4 +268,24 @@ export async function addKMeansOnColumns(page: Page, columns: string[], { stepAd
   await expect(card).toContainText('Applied');
   await card.getByRole('button', { name: 'Back to column' }).click();
   await expect(source.getByText('Column kmeans_cluster')).toBeVisible();
+}
+
+/**
+ * Standard scaler card on the selected numerical CDEs: pick the source variables
+ * (pool buttons), keep the generated `<code>_scaled` names, and add the columns.
+ * `stepAdded`: the transformation stage is already open with the type chooser visible.
+ */
+export async function addStandardScalerColumn(page: Page, labels: string[], { stepAdded = false } = {}) {
+  if (!stepAdded) await page.getByTitle('Add and open a derived column').click();
+  await page.getByRole('button', { name: /Standard scaler columns/ }).click();
+  const source = page.locator('app-standard-scaler-source');
+  for (const button of await source.locator('.scaler-var').all()) {
+    const label = (await button.innerText()).replace(/\s+/g, ' ').trim();
+    if (labels.some((wanted) => label.toLowerCase().includes(wanted.toLowerCase()))) {
+      await button.click();
+    }
+  }
+  await source.getByRole('button', { name: 'Add scaled columns' }).click();
+  const card = page.locator('app-station-card', { hasText: 'Standard scaler columns ·' });
+  await expect(card).toContainText('Applied');
 }

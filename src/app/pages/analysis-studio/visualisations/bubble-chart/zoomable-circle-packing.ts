@@ -8,9 +8,10 @@ import {
 
 /**
  * Partially available leaves (missing in some selected dataset, see variable-availability.utils):
- * view only — clickable to plot, but never added to the analysis.
+ * view only — clickable to plot, but never added to the analysis. Grey, not amber:
+ * "not available everywhere" reads as disabled, not as a category colour.
  */
-export const PARTIAL_AVAILABILITY_FILL = '#fbd38d';
+export const PARTIAL_AVAILABILITY_FILL = '#94a3b8';
 /** Dashed outline keeps the "not everywhere available" signal without hiding the leaf. */
 const UNAVAILABLE_STROKE_DASH = '3 2';
 

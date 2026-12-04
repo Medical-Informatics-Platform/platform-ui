@@ -48,6 +48,7 @@ describe('AlgorithmPanelComponent', () => {
     getCrossValidationVariant: Mock;
     hasAppliedDescriptivePreprocessing: Mock;
     hasRequestPreprocessingForRun: Mock;
+    unavailableCreatedColumnDependencies: Mock;
     isAlgorithmAvailable: Mock;
     getAlgorithmAvailability: Mock;
     setAlgorithm: Mock;
@@ -116,6 +117,7 @@ describe('AlgorithmPanelComponent', () => {
       getCrossValidationVariant: vi.fn().mockReturnValue(null),
       hasAppliedDescriptivePreprocessing: vi.fn().mockReturnValue(true),
       hasRequestPreprocessingForRun: vi.fn().mockReturnValue(false),
+      unavailableCreatedColumnDependencies: vi.fn().mockReturnValue([]),
       isAlgorithmAvailable: vi.fn().mockReturnValue(true),
       getAlgorithmAvailability: vi.fn().mockReturnValue({
         available: true,

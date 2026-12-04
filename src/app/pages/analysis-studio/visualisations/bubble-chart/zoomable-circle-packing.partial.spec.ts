@@ -10,6 +10,15 @@ describe('createZoomableCirclePacking partially available variables', () => {
     Array.from(container.querySelectorAll<SVGCircleElement>('circle.leaf'))
       .find((circle) => (circle as any).__data__?.data?.code === code)!;
 
+  const normalizedFill = (circle: SVGCircleElement): string => {
+    const probe = document.createElement('span');
+    probe.style.color = circle.getAttribute('fill')!;
+    document.body.appendChild(probe);
+    const computed = getComputedStyle(probe).color;
+    probe.remove();
+    return computed;
+  };
+
   beforeEach(() => {
     onClick.mockReset();
     onDoubleClick.mockReset();
@@ -48,10 +57,10 @@ describe('createZoomableCirclePacking partially available variables', () => {
     });
   });
 
-  it('colours a leaf missing in some selected dataset amber instead of graying it out', () => {
+  it('colours a leaf missing in some selected dataset grey', () => {
     const sex = circleFor('sex');
     expect(sex.getAttribute('fill')).toBe(PARTIAL_AVAILABILITY_FILL);
-    expect(sex.getAttribute('fill')).not.toBe('#cbd5e1');
+    expect(normalizedFill(sex)).toBe('rgb(148, 163, 184)'); // #94a3b8
     expect(circleFor('age_value').getAttribute('fill')).not.toBe(PARTIAL_AVAILABILITY_FILL);
   });
 
