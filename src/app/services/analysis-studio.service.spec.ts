@@ -319,6 +319,20 @@ describe('AnalysisStudioService', () => {
     expect(service.selectedVariables()[0].type).toBe('real');
   });
 
+  it('refreshes restored filter chips from the loaded catalog', () => {
+    service.selectedDataModel.set(mockDataModel);
+    // A draft saved before the migration stored `real` for Age on a filter chip.
+    service.setFilters([{ code: 'age', label: 'Age', type: 'real' }]);
+
+    expect(service.selectedFilters()[0].type).toBe('continuous');
+  });
+
+  it('keeps restored filter chips as stored when no catalog is loaded', () => {
+    service.setFilters([{ code: 'age', label: 'Age', type: 'real' }]);
+
+    expect(service.selectedFilters()[0].type).toBe('real');
+  });
+
   it('skips the describe preview when every selected variable is free text', () => {
     service.setVariables([{ code: 'subject_id', label: 'Subject ID', type: 'nominal' }]);
 
@@ -1154,6 +1168,26 @@ describe('AnalysisStudioService', () => {
 
     expect(service.selectedVariables()).toEqual([]);
     expect(service.selectedFilters()).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it('disarms a preserved-draft write when a nonempty selection lands before the flush', () => {
+    service.setSelectedDatasets(['chuv']);
+    service.setVariables([{ code: 'age', label: 'Age' } as any]);
+    const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
+
+    // A reconciliation empties the selection, then the user picks a dataset before the
+    // effect flushes: the flag must not stay armed for a later user clear.
+    service.setSelectedDatasets([], { preserveDraft: true });
+    service.setSelectedDatasets(['ds1']);
+    TestBed.flushEffects();
+    httpMock.expectOne('/services/data-models').flush([]);
+
+    service.setSelectedDatasets([]);
+    TestBed.flushEffects();
+
+    expect(service.selectedVariables()).toEqual([]);
+    expect(warn.mock.calls.filter((args) => String(args[0]).includes('No datasets selected'))).toHaveLength(1);
     warn.mockRestore();
   });
 

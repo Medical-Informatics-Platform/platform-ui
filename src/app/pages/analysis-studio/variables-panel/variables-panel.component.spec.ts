@@ -863,4 +863,22 @@ describe('VariablesPanelComponent bubble selection', () => {
     expect(component.histogramData()).toBeNull();
     expect(component.emptyChartMessage()).toBe('Free-text variable: no histogram available.');
   });
+
+  it('re-selects a rebuilt root even when its code and label match the stored node', () => {
+    const fixture = TestBed.createComponent(VariablesPanelComponent);
+    const component = fixture.componentInstance;
+    component.onSelectedNodeChange({ code: 'stroke', label: 'Stroke' });
+    const stored = component.selectedNode;
+
+    // A redundant click on the same node is still ignored...
+    component.onSelectedNodeChange({ code: 'stroke', label: 'Stroke' });
+    expect(component.selectedNode).toBe(stored);
+
+    // ...but a model rebuild re-selects with force and adopts the fresh hierarchy, so a
+    // later bulk-add traverses current children instead of obsolete ones.
+    const rebuilt = { code: 'stroke', label: 'Stroke', children: [{ code: 'age', label: 'Age' }] };
+    component.onSelectedNodeChange(rebuilt, true);
+    expect(component.selectedNode).not.toBe(stored);
+    expect(component.selectedNode?.children).toHaveLength(1);
+  });
 });

@@ -113,7 +113,8 @@ export class AnalysisStudioService {
    * of truth for what a variable is now. Without a catalog the stored nodes are kept.
    */
   readonly selectedVariables = computed(() => this.withLiveCreatedColumns(this.selectedVariablesSignal()));
-  readonly selectedFilters = computed(() => this.selectedFiltersSignal());
+  /** Filter chips too: a restored chip can carry pre-migration enumeration labels. */
+  readonly selectedFilters = computed(() => this.withLiveCreatedColumns(this.selectedFiltersSignal()));
   /** Variables assigned to the y role on the Algorithm panel. */
   readonly algorithmY = computed(() => this.withLiveCreatedColumns(this.algorithmYSignal()));
   /** Covariates assigned to the x role on the Algorithm panel. */
@@ -356,16 +357,18 @@ export class AnalysisStudioService {
       const selected = this.selectedDatasetsSignal();
       if (!selected) return;
 
+      // Consume the flag on every flush: a suppressed write must not stay armed for a
+      // later user reset when a nonempty write intervenes before the effect runs.
+      const suppressed = this.datasetResetSuppressed;
+      this.datasetResetSuppressed = false;
+
       // untracked: setVariables/prune used to write new y/x arrays and retrigger this effect.
       if (selected.length === 0) {
         untracked(() => {
           // A reconciliation that drops dataset codes the catalog no longer knows must not
           // read as a user reset: the draft keeps its variables and filters, so picking
           // replacement datasets does not destroy work in progress.
-          if (this.datasetResetSuppressed) {
-            this.datasetResetSuppressed = false;
-            return;
-          }
+          if (suppressed) return;
           if (!this.selectedVariablesSignal().length && !this.selectedFiltersSignal().length) {
             return;
           }

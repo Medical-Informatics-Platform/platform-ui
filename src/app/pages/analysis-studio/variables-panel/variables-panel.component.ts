@@ -211,7 +211,7 @@ export class VariablesPanelComponent implements OnDestroy {
       this.lastModelKey = key;
       this.loadVisualizationData();
       if (this.d3Data) {
-        this.onSelectedNodeChange(this.d3Data);
+        this.onSelectedNodeChange(this.d3Data, true);
       }
     });
   }
@@ -650,7 +650,7 @@ export class VariablesPanelComponent implements OnDestroy {
   }
 
 
-  onSelectedNodeChange(node: any): void {
+  onSelectedNodeChange(node: any, force = false): void {
     if (!node) {
       this.selectedNode = null;
       this.guideState.setSelectedHierarchyNode(null);
@@ -666,8 +666,9 @@ export class VariablesPanelComponent implements OnDestroy {
       return;
     }
 
-    // Guard against redundant clicks on the already selected node
-    if (this.selectedNode?.code === node.code && this.selectedNode?.label === node.label) {
+    // Guard against redundant clicks on the already selected node; a model rebuild
+    // re-selects with force so the stored node is the fresh hierarchy, not the stale one.
+    if (!force && this.selectedNode?.code === node.code && this.selectedNode?.label === node.label) {
       return;
     }
 
