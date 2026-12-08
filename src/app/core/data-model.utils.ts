@@ -160,9 +160,11 @@ export function datasetLabelsOf(model: DataModel | null | undefined): Map<string
   const labels = new Map<string, string>();
   const add = (entry: unknown): void => {
     if (!entry || typeof entry !== 'object') return;
-    const { code, label } = entry as { code?: unknown; label?: unknown };
+    const { code, label, name } = entry as { code?: unknown; label?: unknown; name?: unknown };
     const key = code == null ? '' : String(code).trim();
-    const text = label == null ? '' : String(label).trim();
+    // A dataset level carries its readable name as `label` or, in some catalogs, as `name`.
+    const readable = label ?? name;
+    const text = readable == null ? '' : String(readable).trim();
     if (key && text && !labels.has(key)) labels.set(key, text);
   };
   const visit = (variables: unknown, groups: unknown): void => {

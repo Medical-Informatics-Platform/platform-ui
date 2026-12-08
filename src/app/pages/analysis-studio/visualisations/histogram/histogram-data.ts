@@ -1,5 +1,5 @@
 import { UnavailableVariablesMap, unavailableTooltipFor } from '../../../../core/variable-availability.utils';
-import { isCategoricalVariableType } from '../../../../core/data-model.utils';
+import { isCategoricalVariableType, isFreeTextCde } from '../../../../core/data-model.utils';
 
 /** Grouping CDE present in every data model. Always offered as a histogram split. */
 export const DATASET_VARIABLE_CODE = 'dataset';
@@ -118,12 +118,15 @@ export function canSplitHistogramNode(
   node: {
     code?: unknown;
     type?: string | null;
+    enumerations?: unknown[] | null;
     children?: unknown[];
   } | null | undefined
 ): boolean {
   if (!node) return false;
   if (!String(node.code ?? '').trim()) return false;
   if (Array.isArray(node.children) && node.children.length > 0) return false;
+  // Free text has no categories to split by, and Exaflow rejects it as a histogram input.
+  if (isFreeTextCde(node)) return false;
   return String(node.type ?? '').toLowerCase() !== 'text';
 }
 

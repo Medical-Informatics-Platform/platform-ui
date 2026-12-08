@@ -580,22 +580,29 @@ export class VariablesPanelComponent implements OnDestroy {
   }
 
   /**
-   * A new session (or a fresh pathology pick) should land with a working
-   * dataset gate, not a lone "0". Auto-select every available dataset unless
-   * the user has a valid selection or is opening an existing analysis.
+   * A new session should land with a working dataset gate, not a lone "0": with nothing
+   * selected yet, every available dataset is selected. A restored selection is never
+   * resolved by silently widening to every dataset — when the catalog no longer knows a
+   * stored code (e.g. CHUV re-coded from `chuv` to `1` under the same model version), the
+   * stale codes are dropped and, if nothing resolves, the user picks explicitly.
    */
   ensureDatasetsSelected(): void {
     if (this.analysisStudioService.editingExistingAnalysis()) {
       return;
     }
-    const selected = new Set(this.analysisStudioService.selectedDatasets());
-    const hasValidSelection = this.availableDatasets.some((dataset) => selected.has(dataset.code));
-    if (hasValidSelection) {
+    const selected = this.analysisStudioService.selectedDatasets();
+    if (!selected.length) {
+      this.analysisStudioService.setSelectedDatasets(
+        this.availableDatasets.map((dataset) => dataset.code)
+      );
       return;
     }
-    this.analysisStudioService.setSelectedDatasets(
-      this.availableDatasets.map((dataset) => dataset.code)
-    );
+    const available = new Set(this.availableDatasets.map((dataset) => dataset.code));
+    const resolvable = selected.filter((code) => available.has(code));
+    if (resolvable.length === selected.length) {
+      return;
+    }
+    this.analysisStudioService.setSelectedDatasets(resolvable);
   }
 
 
@@ -847,6 +854,8 @@ export class VariablesPanelComponent implements OnDestroy {
     this.histogramSplit.set(resolved);
     const node = this.selectedNode ?? this.plottedVariable();
     if (!node?.code || node.children?.length) return;
+    // Exaflow rejects free-text CDEs as histogram inputs, split or not.
+    if (isFreeTextCde(node)) return;
     this.queueHistogramRequest([node.code], node.label, null, resolved || null);
   }
 
@@ -956,7 +965,7 @@ export class VariablesPanelComponent implements OnDestroy {
     const bound = (value: unknown, round: (n: number) => number) => {
       const raw = text(value);
       const n = Number(raw);
-      return node.type === 'integer' && raw && Number.isFinite(n) ? String(round(n)) : raw;
+      return node.type === 'discrete' && raw && Number.isFinite(n) ? String(round(n)) : raw;
     };
     const min = bound(node.minValue, Math.ceil);
     const max = bound(node.maxValue, Math.floor);

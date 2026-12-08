@@ -291,6 +291,30 @@ describe('AnalysisStudioService', () => {
   });
 
 
+  it('refreshes restored role metadata from the loaded catalog', () => {
+    service.selectedDataModel.set(mockDataModel);
+    // A draft saved before the type-vocabulary migration stored `real` for Age.
+    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'real' }]);
+
+    expect(service.algorithmY()[0].type).toBe('continuous');
+  });
+
+  it('keeps restored role nodes as stored when no catalog is loaded', () => {
+    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'real' }]);
+
+    expect(service.algorithmY()[0].type).toBe('real');
+  });
+
+  it('skips the describe preview when every selected variable is free text', () => {
+    service.setVariables([{ code: 'subject_id', label: 'Subject ID', type: 'nominal' }]);
+
+    let result: unknown = 'unset';
+    service.loadDescriptiveOverview(['subject_id']).subscribe((value) => (result = value));
+
+    // No request goes out: describe needs at least one outcome.
+    expect(result).toBeNull();
+  });
+
   it('builds request body for histogram with active data model and datasets', () => {
     // Arrange
     service.selectedDataModel.set(mockDataModel);

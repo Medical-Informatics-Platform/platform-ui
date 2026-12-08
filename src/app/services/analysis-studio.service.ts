@@ -112,13 +112,31 @@ export class AnalysisStudioService {
   /** Covariates assigned to the x role on the Algorithm panel. */
   readonly algorithmX = computed(() => this.withLiveCreatedColumns(this.algorithmXSignal()));
 
+  /** Current catalog node per variable code, used to refresh restored role metadata. */
+  private readonly catalogVariableByCode = computed(() => {
+    const model = this.selectedDataModel();
+    if (!model) return new Map<string, any>();
+    const { allVariables } = this.convertToD3Hierarchy(model);
+    const byCode = new Map<string, any>();
+    for (const node of allVariables) {
+      if (node?.code) byCode.set(String(node.code), node);
+    }
+    return byCode;
+  });
+
   /**
    * A created-column role node is a snapshot (a saved analysis hydrates it with no
    * categories); swap in the live node so its categories follow the creator config.
+   * A restored CDE role node can carry pre-migration metadata (e.g. type `real`);
+   * the loaded catalog is the source of truth for what a variable is now.
    */
   private withLiveCreatedColumns(nodes: any[]): any[] {
     const live = new Map(this.transformationColumnNodes().map((node) => [node.code, node]));
-    return nodes.map((node) => (node?.isCreatedColumn && live.get(node.code)) || node);
+    const catalog = this.catalogVariableByCode();
+    return nodes.map((node) => {
+      if (node?.isCreatedColumn) return live.get(node.code) || node;
+      return (node?.code ? catalog.get(String(node.code)) : undefined) || node;
+    });
   }
 
   /**
@@ -1979,6 +1997,15 @@ export class AnalysisStudioService {
     return this.submitPreviewRequest(requestBody);
   }
 
+  /**
+   * Outcome codes for a describe run: Exaflow rejects free-text CDEs (categorical without
+   * enumerations) as inputs, so they never count towards `y`.
+   */
+  private descriptiveOutcomeCodes(variableCodes: string[]): string[] {
+    const freeText = new Set(this.selectedVariables().filter(isFreeTextCde).map((v) => v.code));
+    return variableCodes.filter((code) => !freeText.has(code));
+  }
+
   private buildDescriptiveRequestBody(
     variableCodes: string[],
     preprocessing: PreprocessingConfig | AnalysisPreprocessingStep[] | null = null,
@@ -1988,9 +2015,7 @@ export class AnalysisStudioService {
     // A `null` filterOverride is the step-0 source snapshot: the same describe
     // run with no cohort filter attached, i.e. the data exactly as selected.
     const filtersPayload = this.requestFilters(filterOverride);
-    // Exaflow rejects free-text CDEs (categorical without enumerations) as describe inputs.
-    const freeText = new Set(this.selectedVariables().filter(isFreeTextCde).map((v) => v.code));
-    const yCodes = variableCodes.filter((code) => !freeText.has(code));
+    const yCodes = this.descriptiveOutcomeCodes(variableCodes);
     const yPayload = yCodes.length ? yCodes : null;
     // Derived columns (e.g. categorical_column_creator output) belong in algorithm.y
     // only. Source inputdata.variables must be real data-model CDEs.
@@ -2073,6 +2098,11 @@ export class AnalysisStudioService {
     sourceVariableCodes: string[] | null = null,
     filterOverride?: BackendFilter | null
   ): Observable<any> {
+    // A describe run needs at least one outcome: skip the request when every selected
+    // variable is free text instead of sending `y: null` and failing at Exaflow.
+    if (!this.descriptiveOutcomeCodes(variableCodes).length) {
+      return of(null);
+    }
     const requestBody = this.buildDescriptiveRequestBody(
       variableCodes,
       preprocessing,
@@ -2192,6 +2222,10 @@ export class AnalysisStudioService {
       const variableCodes = this.selectedVariables().map((v) => v.code);
       if (!variableCodes.length) {
         console.warn('Descriptive stats: no variables selected.');
+        return null;
+      }
+      if (!this.descriptiveOutcomeCodes(variableCodes).length) {
+        console.warn('Descriptive stats: only free-text variables selected; describe needs an outcome.');
         return null;
       }
       return this.submitRunRequest(this.buildDescriptiveRequestBody(variableCodes));

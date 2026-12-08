@@ -111,6 +111,26 @@ describe('datasetLabelsOf', () => {
     expect([...labels]).toEqual([['12', 'EDSD'], ['13', 'ADNI']]);
   });
 
+  it('keeps a dataset level whose readable name is carried as `name`', () => {
+    const labels = datasetLabelsOf({
+      uuid: 'm',
+      label: 'M',
+      released: true,
+      datasets: [{ code: '12', name: 'EDSD' }] as unknown as string[],
+      groups: [
+        {
+          code: 'g',
+          label: 'G',
+          variables: [
+            { code: 'dataset', label: 'Dataset', type: 'nominal', enumerations: [{ code: '13', name: 'ADNI' }] },
+          ],
+        },
+      ],
+    } as any);
+
+    expect([...labels]).toEqual([['12', 'EDSD'], ['13', 'ADNI']]);
+  });
+
   it('is empty for a missing model or a plain list of dataset codes', () => {
     expect(datasetLabelsOf(null).size).toBe(0);
     expect(datasetLabelsOf({ uuid: 'm', label: 'M', released: true, datasets: ['12'] }).size).toBe(0);

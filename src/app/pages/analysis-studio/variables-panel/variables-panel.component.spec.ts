@@ -812,4 +812,36 @@ describe('VariablesPanelComponent bubble selection', () => {
     expect(component.errorMessage()).toBe('Error loading histogram. Please try again.');
     expect(component.emptyChartMessage()).toBeNull();
   });
+
+  it('selects every dataset for a fresh session and keeps a valid selection', () => {
+    const fixture = TestBed.createComponent(VariablesPanelComponent);
+    const component = fixture.componentInstance;
+    component.availableDatasets = [{ code: '1', label: 'CHUV' }, { code: '2', label: 'ADNI' }];
+
+    analysisStudioService.selectedDatasets.set([]);
+    component.ensureDatasetsSelected();
+    expect(analysisStudioService.setSelectedDatasets).toHaveBeenCalledWith(['1', '2']);
+
+    analysisStudioService.setSelectedDatasets.mockClear();
+    analysisStudioService.selectedDatasets.set(['1']);
+    component.ensureDatasetsSelected();
+    expect(analysisStudioService.setSelectedDatasets).not.toHaveBeenCalled();
+  });
+
+  it('never widens a stale restored selection to every dataset', () => {
+    const fixture = TestBed.createComponent(VariablesPanelComponent);
+    const component = fixture.componentInstance;
+    component.availableDatasets = [{ code: '1', label: 'CHUV' }, { code: '2', label: 'ADNI' }];
+
+    // The catalog re-coded CHUV from `chuv` to `1`; the restored draft stored the old code.
+    analysisStudioService.selectedDatasets.set(['chuv']);
+    component.ensureDatasetsSelected();
+    expect(analysisStudioService.setSelectedDatasets).toHaveBeenCalledWith([]);
+
+    // A partially stale selection keeps the codes the catalog still knows.
+    analysisStudioService.setSelectedDatasets.mockClear();
+    analysisStudioService.selectedDatasets.set(['chuv', '2']);
+    component.ensureDatasetsSelected();
+    expect(analysisStudioService.setSelectedDatasets).toHaveBeenCalledWith(['2']);
+  });
 });
