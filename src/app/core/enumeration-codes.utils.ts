@@ -138,6 +138,15 @@ export function enumerationCodeIssues(variable: VariableLike | null | undefined)
     if (outside.length > 0) {
       issues.push(`binary enumeration codes must be 0 and 1, got ${outside.map((code) => `"${code}"`).join(', ')}`);
     }
+    // A binary CDE declares exactly the codes 0 and 1; a single declared level is a contract
+    // violation just like an extra one. Text-coded binaries are already covered by the
+    // integer issue above, so the missing check only runs once integer codes exist.
+    if (seen.size > 0) {
+      const missing = BINARY_CODES.filter((code) => !seen.has(code));
+      if (missing.length > 0) {
+        issues.push(`binary enumeration codes must be 0 and 1, missing ${missing.map((code) => `"${code}"`).join(', ')}`);
+      }
+    }
   }
   return issues;
 }

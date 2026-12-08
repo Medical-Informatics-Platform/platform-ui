@@ -8,7 +8,7 @@ import { DatasetSelectorComponent } from './dataset-selector/dataset-selector.co
 import { SearchBarComponent } from './search-bar/search-bar.component';
 import { SelectedVariablesComponent } from './selected-variables/selected-variables.component';
 import { HistogramGraphComponent } from './histogram-graph/histogram-graph.component';
-import { catchError, map, of, Subject, switchMap, takeUntil } from 'rxjs';
+import { catchError, EMPTY, map, of, Subject, switchMap, takeUntil } from 'rxjs';
 import { PdfExportService } from '../../../services/pdf-export.service';
 import { CsvExportService } from '../../../services/csv-export.service';
 import { AnalysisStudioGuideStateService } from '../guide/analysis-studio-guide-state.service';
@@ -177,6 +177,8 @@ export class VariablesPanelComponent implements OnDestroy {
     label?: string;
     bins?: number | null;
     grouping?: string | null;
+    /** Supersedes the in-flight request without queuing a new one. */
+    cancel?: boolean;
   }>();
   private lastModelKey: string | null = null;
 
@@ -521,6 +523,12 @@ export class VariablesPanelComponent implements OnDestroy {
       const fallback = this.analysisStudioService.editingExistingAnalysis()
         ? null
         : models[0] ?? null;
+      // The catalog may carry newer metadata (re-coded datasets, migrated types) under the
+      // same code:version as a restored draft; a different model object means the view the
+      // effect built from the stored draft must be rebuilt, not kept.
+      if (next && current && next !== current) {
+        this.lastModelKey = null;
+      }
       this.selectedDataModel.set(next ?? fallback);
       this.analysisStudioService.selectedDataModel.set(this.selectedDataModel() ?? null);
       return;
@@ -602,6 +610,13 @@ export class VariablesPanelComponent implements OnDestroy {
     if (resolvable.length === selected.length) {
       return;
     }
+    if (resolvable.length === 0) {
+      // Nothing resolves: the draft keeps its variables and filters while the user picks
+      // replacement datasets explicitly — an empty selection written here is a
+      // reconciliation, not a user reset.
+      this.analysisStudioService.setSelectedDatasets([], { preserveDraft: true });
+      return;
+    }
     this.analysisStudioService.setSelectedDatasets(resolvable);
   }
 
@@ -647,6 +662,7 @@ export class VariablesPanelComponent implements OnDestroy {
       this.groupHistogramMeta.set(null);
       this.isLoadingHistogram.set(false);
       this.errorMessage.set('No variable selected.');
+      this.cancelInFlightHistogram();
       return;
     }
 
@@ -671,6 +687,9 @@ export class VariablesPanelComponent implements OnDestroy {
     }
 
     if (node.children && node.children.length > 0) {
+      // A group census queues no histogram request; a variable request still in flight
+      // must not paint over the group view when it lands.
+      this.cancelInFlightHistogram();
       const children = Array.isArray(node.children) ? node.children : [];
       const hasGroups = children.some((child: any) => child?.children?.length);
       const items = hasGroups
@@ -716,6 +735,7 @@ export class VariablesPanelComponent implements OnDestroy {
     if (isFreeTextCde(node)) {
       this.isLoadingHistogram.set(false);
       this.emptyChartMessage.set('Free-text variable: no histogram available.');
+      this.cancelInFlightHistogram();
       return;
     }
 
@@ -734,7 +754,11 @@ export class VariablesPanelComponent implements OnDestroy {
     this.histogramRequest$
       .pipe(
         takeUntil(this.destroy$),
-        switchMap(({ codes, label, bins, grouping }) => {
+        switchMap((request) => {
+          // A cancel value supersedes the in-flight request: switchMap unsubscribes from it
+          // and EMPTY emits nothing, so a late response cannot paint a superseded variable.
+          if (request.cancel) return EMPTY;
+          const { codes, label, bins, grouping } = request;
           return this.analysisStudioService
             .getAlgorithmResults(
               AlgorithmNames.HISTOGRAM,
@@ -844,6 +868,15 @@ export class VariablesPanelComponent implements OnDestroy {
     this.histogramRequest$.next({ codes, label, bins, grouping });
   }
 
+  /**
+   * Drop an in-flight histogram request when the new selection queues nothing (a group or
+   * a free-text CDE): without it the late response would clear the notice and paint the
+   * previous variable's chart under the current selection.
+   */
+  private cancelInFlightHistogram(): void {
+    this.histogramRequest$.next({ codes: [], cancel: true });
+  }
+
   onHistogramSplitChange(event: Event): void {
     const split = (event.target as HTMLSelectElement).value;
     const option = this.histogramSplitOptions().find((item) => item.code === split);
@@ -855,7 +888,10 @@ export class VariablesPanelComponent implements OnDestroy {
     const node = this.selectedNode ?? this.plottedVariable();
     if (!node?.code || node.children?.length) return;
     // Exaflow rejects free-text CDEs as histogram inputs, split or not.
-    if (isFreeTextCde(node)) return;
+    if (isFreeTextCde(node)) {
+      this.cancelInFlightHistogram();
+      return;
+    }
     this.queueHistogramRequest([node.code], node.label, null, resolved || null);
   }
 

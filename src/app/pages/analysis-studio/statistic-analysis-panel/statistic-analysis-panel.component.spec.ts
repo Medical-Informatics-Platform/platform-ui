@@ -578,7 +578,7 @@ describe('StatisticAnalysisPanelComponent', () => {
     });
 
     it('should treat variable as nominal if metadata type is nominal', () => {
-        const variable = { code: 'var_nom', type: 'nominal' };
+        const variable = { code: 'var_nom', type: 'nominal', enumerations: [{ code: '1', label: 'Yes' }] };
         (mockExpService.selectedVariables as any).set([variable]);
 
         const response = { result: { featurewise: [] } }; // Empty data
@@ -587,6 +587,21 @@ describe('StatisticAnalysisPanelComponent', () => {
         component.fetchDescriptiveStatistics();
 
         expect(component.rawSummary.nominalVariables.find(v => v.code === 'var_nom')).toBeTruthy();
+    });
+
+    it('should give a free-text variable (nominal without enumerations) no distribution at all', () => {
+        const variable = { code: 'var_nom', type: 'nominal' };
+        (mockExpService.selectedVariables as any).set([variable]);
+
+        const response = { result: { featurewise: [] } }; // describe skips free text: no rows
+        mockExpService.loadDescriptiveOverview.mockReturnValue(of(response));
+
+        component.fetchDescriptiveStatistics();
+
+        // No levels to chart and no describe rows: it must not render an empty chart entry,
+        // in the nominal list or the numerical one.
+        expect(component.rawSummary.nominalVariables.find(v => v.code === 'var_nom')).toBeFalsy();
+        expect(component.rawSummary.nonNominalVariables.find(v => v.code === 'var_nom')).toBeFalsy();
     });
 
     it('should treat variable as numeric if no counts and not nominal type', () => {

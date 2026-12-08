@@ -25,6 +25,7 @@ import {
   serializeAlgorithmParameterValue,
 } from '../core/algorithm-parameter.utils';
 import { formatFilterExpression } from '../core/filter-display.utils';
+import { coerceFilterLogicValues } from '../core/filter-logic.utils';
 import { outlierStrategyLabel, outlierTailLabel } from '../core/outlier-rules';
 import {
   buildEnumMapForVariables,
@@ -105,14 +106,20 @@ export class AnalysisStudioService {
   private algorithmYSignal = signal<any[]>(this.sessionStorage.getItem('algorithmY') || []);
   private algorithmXSignal = signal<any[]>(this.sessionStorage.getItem('algorithmX') || []);
 
-  readonly selectedVariables = computed(() => this.selectedVariablesSignal());
+  /**
+   * The selected-variable pool, refreshed from the loaded catalog the same way the role
+   * computeds are: a draft restored from before a metadata migration can carry
+   * pre-migration nodes (e.g. type `real`, legacy `text`), and the catalog is the source
+   * of truth for what a variable is now. Without a catalog the stored nodes are kept.
+   */
+  readonly selectedVariables = computed(() => this.withLiveCreatedColumns(this.selectedVariablesSignal()));
   readonly selectedFilters = computed(() => this.selectedFiltersSignal());
   /** Variables assigned to the y role on the Algorithm panel. */
   readonly algorithmY = computed(() => this.withLiveCreatedColumns(this.algorithmYSignal()));
   /** Covariates assigned to the x role on the Algorithm panel. */
   readonly algorithmX = computed(() => this.withLiveCreatedColumns(this.algorithmXSignal()));
 
-  /** Current catalog node per variable code, used to refresh restored role metadata. */
+  /** Current catalog node per variable code, used to refresh restored pool and role metadata. */
   private readonly catalogVariableByCode = computed(() => {
     const model = this.selectedDataModel();
     if (!model) return new Map<string, any>();
@@ -183,6 +190,8 @@ export class AnalysisStudioService {
   }
 
   private selectedDatasetsSignal = signal<string[]>(this.sessionStorage.getItem('selectedDatasets') || []);
+  /** Set when an empty dataset write is a reconciliation, not a user reset; the reset effect consumes it. */
+  private datasetResetSuppressed = false;
   /** Stateless previews: computed and returned, nothing kept. */
   private previewUrl = '/services/analyses/preview';
   /** Studio runs: the backend keeps a successful result here so saving never re-executes it. */
@@ -350,6 +359,13 @@ export class AnalysisStudioService {
       // untracked: setVariables/prune used to write new y/x arrays and retrigger this effect.
       if (selected.length === 0) {
         untracked(() => {
+          // A reconciliation that drops dataset codes the catalog no longer knows must not
+          // read as a user reset: the draft keeps its variables and filters, so picking
+          // replacement datasets does not destroy work in progress.
+          if (this.datasetResetSuppressed) {
+            this.datasetResetSuppressed = false;
+            return;
+          }
           if (!this.selectedVariablesSignal().length && !this.selectedFiltersSignal().length) {
             return;
           }
@@ -572,7 +588,15 @@ export class AnalysisStudioService {
   }
 
 
-  setSelectedDatasets(datasets: string[]) {
+  /**
+   * `preserveDraft` marks an empty write that is not a user reset (the variables panel
+   * dropping dataset codes the catalog no longer knows): the reset effect skips it, so the
+   * draft's variables and filters survive until the user picks replacement datasets.
+   */
+  setSelectedDatasets(datasets: string[], options?: { preserveDraft?: boolean }): void {
+    if (options?.preserveDraft && datasets.length === 0 && this.selectedDatasetsSignal().length > 0) {
+      this.datasetResetSuppressed = true;
+    }
     this.selectedDatasetsSignal.set(datasets);
     this.clearDataExclusionWarnings();
   }
@@ -1153,7 +1177,11 @@ export class AnalysisStudioService {
    * replaces the store without touching it — the Cohort Filtering preview.
    */
   private resolveFilterPayload(filterOverride?: BackendFilter | null): BackendFilter | null {
-    return filterOverride === undefined ? this._filterLogic() : filterOverride;
+    const logic = filterOverride === undefined ? this._filterLogic() : filterOverride;
+    // The editor coerces values on save, but logic hydrated from a stored analysis or an
+    // older session can still carry strings; the run boundary coerces against the columns
+    // the backend holds (idempotent for already-coerced values).
+    return coerceFilterLogicValues(logic, this.catalogVariableByCode());
   }
 
   buildRequestBody(

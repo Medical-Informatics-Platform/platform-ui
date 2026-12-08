@@ -40,6 +40,16 @@ describe('enumeration codes', () => {
       expect(enumerationCodeIssues({ code: 'b', type: 'binary', enumerations: levels('0', '1') })).toEqual([]);
       expect(enumerationCodeIssues({ code: 'b', type: 'binary', enumerations: levels(1, 2) })).toEqual([
         'binary enumeration codes must be 0 and 1, got "2"',
+        'binary enumeration codes must be 0 and 1, missing "0"',
+      ]);
+    });
+
+    it('flags a binary variable that declares only one of its two levels', () => {
+      expect(enumerationCodeIssues({ code: 'b', type: 'binary', enumerations: levels('0') })).toEqual([
+        'binary enumeration codes must be 0 and 1, missing "1"',
+      ]);
+      expect(enumerationCodeIssues({ code: 'b', type: 'binary', enumerations: levels(1) })).toEqual([
+        'binary enumeration codes must be 0 and 1, missing "0"',
       ]);
     });
 

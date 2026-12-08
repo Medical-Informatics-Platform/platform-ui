@@ -305,6 +305,20 @@ describe('AnalysisStudioService', () => {
     expect(service.algorithmY()[0].type).toBe('real');
   });
 
+  it('refreshes restored pool metadata from the loaded catalog', () => {
+    service.selectedDataModel.set(mockDataModel);
+    // A draft saved before the type-vocabulary migration stored `real` for Age.
+    service.setVariables([{ code: 'age', label: 'Age', type: 'real' }]);
+
+    expect(service.selectedVariables()[0].type).toBe('continuous');
+  });
+
+  it('keeps restored pool nodes as stored when no catalog is loaded', () => {
+    service.setVariables([{ code: 'age', label: 'Age', type: 'real' }]);
+
+    expect(service.selectedVariables()[0].type).toBe('real');
+  });
+
   it('skips the describe preview when every selected variable is free text', () => {
     service.setVariables([{ code: 'subject_id', label: 'Subject ID', type: 'nominal' }]);
 
@@ -1117,6 +1131,61 @@ describe('AnalysisStudioService', () => {
       String(args[0]).includes('No datasets selected')
     );
     expect(resetWarnings.length).toBe(1);
+  });
+
+  it('keeps the draft when an empty dataset selection is a reconciliation, not a user reset', () => {
+    service.setSelectedDatasets(['ds1']);
+    service.setVariables([{ code: 'age', label: 'Age' } as any]);
+    service.setFilters([{ code: 'sex', label: 'Sex' } as any]);
+
+    const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
+    // The variables panel drops dataset codes the catalog no longer knows: nothing resolves.
+    service.setSelectedDatasets([], { preserveDraft: true });
+    TestBed.flushEffects();
+
+    expect(service.selectedVariables()).toHaveLength(1);
+    expect(service.selectedFilters()).toHaveLength(1);
+    expect(warn.mock.calls.filter((args) => String(args[0]).includes('No datasets selected'))).toHaveLength(0);
+
+    // A plain empty write is still a user reset and clears the draft.
+    service.setSelectedDatasets(['ds1']);
+    service.setSelectedDatasets([]);
+    TestBed.flushEffects();
+
+    expect(service.selectedVariables()).toEqual([]);
+    expect(service.selectedFilters()).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it('coerces hydrated filter values against the column types at the run boundary', () => {
+    service.selectedDataModel.set({
+      uuid: 'm', label: 'M', code: 'dm', version: '1', released: true,
+      variables: [
+        { code: 'age', label: 'Age', type: 'continuous' },
+        { code: 'sex', label: 'Sex', type: 'binary', enumerations: [{ code: '0', label: 'Male' }, { code: '1', label: 'Female' }] },
+        { code: 'notes', label: 'Notes', type: 'nominal', enumerations: [{ code: 'M', label: 'Male' }] },
+        { code: 'dataset', label: 'Dataset', type: 'nominal', enumerations: [{ code: '12', label: 'EDSD' }, { code: '13', label: 'PPMI' }] },
+      ],
+      groups: [],
+      datasets: ['ds1'],
+    } as any);
+    // Logic hydrated from a stored analysis can still carry string values.
+    service.setFilterLogic({
+      condition: 'AND',
+      rules: [
+        { id: 'r1', field: 'sex', type: 'string', input: 'select', operator: 'equal', value: '1' },
+        { id: 'r2', field: 'notes', type: 'string', input: 'select', operator: 'equal', value: 'M' },
+        { id: 'r3', field: 'age', type: 'real', input: 'number', operator: 'greater', value: '60' },
+        { id: 'r4', field: 'dataset', type: 'string', input: 'select', operator: 'in', value: ['12', '13'] },
+      ],
+    });
+
+    const filters = service.requestFilters();
+    expect(filters?.rules[0]).toMatchObject({ field: 'sex', value: 1 });
+    expect(filters?.rules[1]).toMatchObject({ field: 'notes', value: 'M' });
+    expect(filters?.rules[2]).toMatchObject({ field: 'age', value: 60 });
+    // Picked dataset codes go out as the integers the column holds.
+    expect(filters?.rules[3]).toMatchObject({ field: 'dataset', value: [12, 13] });
   });
 
   it('resetStudioState clears selections and errors', () => {

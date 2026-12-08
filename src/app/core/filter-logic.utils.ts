@@ -1,4 +1,6 @@
-import { isCategoricalVariableType } from './data-model.utils';
+import { isCategoricalVariableType, isNumericalVariableType } from './data-model.utils';
+import { enumerationCodeAsInteger, isIntegerCoded } from './enumeration-codes.utils';
+import { BackendFilter, BackendFilterNode, BackendRule } from '../models/filters.model';
 /**
  * The one operator vocabulary the app shares between the filter builder, the filter
  * display, and anything that sends a filter tree to the backend.
@@ -78,5 +80,47 @@ export function isMultiValueFilterOperator(operator: string): boolean {
 export function filterOperatorSymbolsForType(type: string | null | undefined): string[] {
   const numeric = !isCategoricalVariableType(type);
   return FILTER_OPERATORS.filter((entry) => numeric || !entry.numericOnly).map((entry) => entry.symbol);
+}
+
+/** The CDE shape the coercion needs: its type and enumeration levels. */
+type CoercionVariable = { type?: unknown; enumerations?: unknown };
+
+/**
+ * The value coercion the filter editor applies when it saves: Exaflow type-checks a rule
+ * value against the column, so integer-coded categorical levels (nominal, ordinal, binary,
+ * dataset) go out as JSON integers and numerical variables as JSON numbers; text-coded
+ * columns and anything unparseable keep the string.
+ */
+function coerceFilterRuleValue(variable: CoercionVariable | undefined, value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  if (isIntegerCoded(variable)) return enumerationCodeAsInteger(value) ?? value;
+  const numeric = Number(value);
+  return isNumericalVariableType(variable?.type) && value.trim() !== '' && Number.isFinite(numeric)
+    ? numeric
+    : value;
+}
+
+/**
+ * Coerces every rule value of a filter tree for the column types the backend holds, looked
+ * up by variable code. The editor already coerces on save, but logic hydrated from a stored
+ * analysis or an older session can still carry strings; the run boundary coerces again
+ * (idempotent: numbers pass through, unparseable strings stay strings).
+ */
+export function coerceFilterLogicValues(
+  logic: BackendFilter | null | undefined,
+  variableByCode: ReadonlyMap<string, CoercionVariable | undefined>,
+): BackendFilter | null {
+  if (!logic) return null;
+  const coerceRule = (node: BackendFilterNode): BackendFilterNode => {
+    if (Array.isArray((node as BackendFilter).rules)) {
+      return { ...(node as BackendFilter), rules: (node as BackendFilter).rules.map(coerceRule) };
+    }
+    const rule = node as BackendRule;
+    const variable = rule.field ? variableByCode.get(String(rule.field)) : undefined;
+    if (!variable) return rule;
+    const value = Array.isArray(rule.value) ? rule.value.map((entry) => coerceFilterRuleValue(variable, entry)) : coerceFilterRuleValue(variable, rule.value);
+    return value === rule.value ? rule : { ...rule, value };
+  };
+  return { ...logic, rules: logic.rules.map(coerceRule) };
 }
 

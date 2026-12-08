@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { BackendFilter, BackendRule } from '../models/filters.model';
+import { coerceFilterLogicValues } from './filter-logic.utils';
+
+describe('coerceFilterLogicValues', () => {
+  const variables = new Map<string, any>([
+    ['sex', { code: 'sex', type: 'binary', enumerations: [{ code: '0' }, { code: '1' }] }],
+    ['dataset', { code: 'dataset', type: 'nominal', enumerations: [{ code: '12' }, { code: '13' }] }],
+    ['notes', { code: 'notes', type: 'nominal', enumerations: [{ code: 'M' }] }],
+    ['age', { code: 'age', type: 'continuous' }],
+  ]);
+
+  const rule = (field: string, operator: string, value: unknown): BackendRule => ({
+    id: `${field}-${operator}`,
+    field,
+    type: 'string',
+    input: 'text',
+    operator,
+    value,
+  });
+
+  it('sends integer-coded levels as integers, in groups and arrays alike', () => {
+    const logic: BackendFilter = {
+      condition: 'AND',
+      rules: [
+        rule('sex', 'equal', '1'),
+        { condition: 'OR', rules: [rule('dataset', 'in', ['12', '13'])] },
+      ],
+    };
+    const coerced = coerceFilterLogicValues(logic, variables)!;
+    expect(coerced.rules[0]).toMatchObject({ field: 'sex', value: 1 });
+    expect((coerced.rules[1] as BackendFilter).rules[0]).toMatchObject({ field: 'dataset', value: [12, 13] });
+  });
+
+  it('keeps text-coded levels and unparseable values as strings', () => {
+    const logic: BackendFilter = {
+      condition: 'AND',
+      rules: [rule('notes', 'equal', 'M'), rule('sex', 'equal', 'F')],
+    };
+    const coerced = coerceFilterLogicValues(logic, variables)!;
+    expect(coerced.rules[0]).toMatchObject({ field: 'notes', value: 'M' });
+    expect(coerced.rules[1]).toMatchObject({ field: 'sex', value: 'F' });
+  });
+
+  it('coerces numerical variables and leaves numbers untouched', () => {
+    const logic: BackendFilter = {
+      condition: 'AND',
+      rules: [rule('age', 'greater', '60'), rule('age', 'less', 30)],
+    };
+    const coerced = coerceFilterLogicValues(logic, variables)!;
+    expect(coerced.rules[0]).toMatchObject({ value: 60 });
+    expect(coerced.rules[1]).toMatchObject({ value: 30 });
+  });
+
+  it('keeps unknown fields as they are and returns null for null logic', () => {
+    const logic: BackendFilter = { condition: 'AND', rules: [rule('ghost', 'equal', '7')] };
+    expect(coerceFilterLogicValues(logic, variables)!.rules[0]).toMatchObject({ field: 'ghost', value: '7' });
+    expect(coerceFilterLogicValues(null, variables)).toBeNull();
+  });
+});

@@ -59,7 +59,7 @@ import { getAnalysisGuideLayout } from '../guide/analysis-studio-analysis-guide.
 import { AlgorithmNames } from '../../../core/constants/algorithm.constants';
 import { pluralize } from '../../../core/result-label.utils';
 import { filterOperatorPhrase } from '../../../core/filter-logic.utils';
-import { isCategoricalVariableType, isNumericalVariableType } from '../../../core/data-model.utils';
+import { isCategoricalVariableType, isFreeTextCde, isNumericalVariableType } from '../../../core/data-model.utils';
 import {
   cloneOutlierRules,
   createDefaultOutlierRule,
@@ -3843,11 +3843,14 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
       }
     }
 
-    const nominalVariables = unique.filter(
+    // Free-text CDEs carry no levels and describe skips them, so they have no distribution
+    // to show; keeping them would render an empty chart entry.
+    const distributable = unique.filter((v) => !isFreeTextCde(v));
+    const nominalVariables = distributable.filter(
       (v) => isCategoricalVariableType(v?.type) || varsWithCounts.has(v.code)
     );
     const nominalCodes = new Set(nominalVariables.map((v) => v.code));
-    const nonNominalVariables = unique.filter((v) => !nominalCodes.has(v.code));
+    const nonNominalVariables = distributable.filter((v) => !nominalCodes.has(v.code));
     const showDistributions = nonNominalVariables.length > 0 || nominalVariables.length > 0;
     const distributionSubTab = nonNominalVariables.length > 0 ? 'Numeric' : 'Nominal';
 

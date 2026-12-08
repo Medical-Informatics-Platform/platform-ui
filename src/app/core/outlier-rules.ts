@@ -54,7 +54,9 @@ function isOutlierTail(value: unknown): value is OutlierTail {
 
 export function isOutlierEligibleVariable(variable: OutlierVariable): boolean {
   if (!variable?.code) return false;
-  if (Array.isArray(variable.enumerations) && variable.enumerations.length > 0) return false;
+  // The CDE type is the single source of truth: a numerical CDE (continuous, discrete) is
+  // eligible even when it carries enumeration levels (e.g. a discrete score coded 0, 1, 2);
+  // categorical types never are. Enumerations alone must not disqualify a numerical variable.
   return isNumericalVariableType(variable.type);
 }
 

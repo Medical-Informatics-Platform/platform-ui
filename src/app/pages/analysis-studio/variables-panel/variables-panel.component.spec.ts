@@ -1,7 +1,7 @@
 import type { Mock } from 'vitest';
 import { provideZonelessChangeDetection, signal, ElementRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { ErrorService } from '../../../services/error.service';
 import { AnalysisStudioService } from '../../../services/analysis-studio.service';
 import { CsvExportService } from '../../../services/csv-export.service';
@@ -834,14 +834,33 @@ describe('VariablesPanelComponent bubble selection', () => {
     component.availableDatasets = [{ code: '1', label: 'CHUV' }, { code: '2', label: 'ADNI' }];
 
     // The catalog re-coded CHUV from `chuv` to `1`; the restored draft stored the old code.
+    // Nothing resolves: the empty write preserves the draft instead of resetting it.
     analysisStudioService.selectedDatasets.set(['chuv']);
     component.ensureDatasetsSelected();
-    expect(analysisStudioService.setSelectedDatasets).toHaveBeenCalledWith([]);
+    expect(analysisStudioService.setSelectedDatasets).toHaveBeenCalledWith([], { preserveDraft: true });
 
     // A partially stale selection keeps the codes the catalog still knows.
     analysisStudioService.setSelectedDatasets.mockClear();
     analysisStudioService.selectedDatasets.set(['chuv', '2']);
     component.ensureDatasetsSelected();
     expect(analysisStudioService.setSelectedDatasets).toHaveBeenCalledWith(['2']);
+  });
+
+  it('supersedes an in-flight histogram when the selection moves to a free-text variable', () => {
+    const response = new Subject<any>();
+    analysisStudioService.getAlgorithmResults.mockReturnValue(response);
+    const fixture = TestBed.createComponent(VariablesPanelComponent);
+    const component = fixture.componentInstance;
+
+    component.onSelectedNodeChange({ code: 'age', label: 'Age', type: 'continuous' });
+    // The age request is in flight; the free-text selection queues no request of its own.
+    component.onSelectedNodeChange({ code: 'subjectid', label: 'Subject', type: 'nominal' });
+    expect(component.emptyChartMessage()).toBe('Free-text variable: no histogram available.');
+
+    // The late age response must not paint over the free-text notice.
+    response.next({ result: { histogram: [{ var: 'age', bins: ['50', '60'], counts: [3, 4] }] } });
+
+    expect(component.histogramData()).toBeNull();
+    expect(component.emptyChartMessage()).toBe('Free-text variable: no histogram available.');
   });
 });
