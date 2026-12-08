@@ -1222,6 +1222,32 @@ describe('AnalysisStudioService', () => {
     expect(filters?.rules[3]).toMatchObject({ field: 'dataset', value: [12, 13] });
   });
 
+  it('coerces hydrated categorical creator rule values at the run boundary', () => {
+    service.selectedDataModel.set({
+      uuid: 'm', label: 'M', code: 'dm', version: '1', released: true,
+      variables: [
+        { code: 'sex', label: 'Sex', type: 'binary', enumerations: [{ code: '0', label: 'Male' }, { code: '1', label: 'Female' }] },
+      ],
+      groups: [],
+      datasets: ['ds1'],
+    } as any);
+    // A step saved before the migration can carry string codes in its category rules,
+    // both as filter trees and as single rules.
+    setCreators(service, 'categorical_column_creator', [{
+      new_column_names: ['sex_group'],
+      strategy: 'filter_rules',
+      rules: {
+        female: { condition: 'AND', rules: [{ id: 'r1', field: 'sex', type: 'string', input: 'select', operator: 'equal', value: '1' }] },
+        male: { id: 'r2', field: 'sex', type: 'string', input: 'select', operator: 'equal', value: '0' },
+      },
+    }]);
+
+    const steps = service.buildTransformationDescribePreprocessing();
+    const rules = (steps?.[0].parameters as any).rules;
+    expect(rules.female.rules[0]).toMatchObject({ field: 'sex', value: 1 });
+    expect(rules.male).toMatchObject({ field: 'sex', value: 0 });
+  });
+
   it('resetStudioState clears selections and errors', () => {
     const errorService = TestBed.inject(ErrorService);
 

@@ -25,7 +25,7 @@ import {
   serializeAlgorithmParameterValue,
 } from '../core/algorithm-parameter.utils';
 import { formatFilterExpression } from '../core/filter-display.utils';
-import { coerceFilterLogicValues } from '../core/filter-logic.utils';
+import { coerceBackendRuleValues, coerceFilterLogicValues } from '../core/filter-logic.utils';
 import { outlierStrategyLabel, outlierTailLabel } from '../core/outlier-rules';
 import {
   buildEnumMapForVariables,
@@ -1345,10 +1345,39 @@ export class AnalysisStudioService {
         const newSources = stepSourceVariables(step).filter((code) => !outputs.has(code));
         if (newSources.length) this.addTransformationDrops(steps, newSources);
       }
-      steps.push({ name: step.name, parameters: step.parameters });
+      steps.push({ name: step.name, parameters: this.coerceTransformationStepParameters(step.parameters) });
       for (const name of stepOutputNames(step)) outputs.add(name);
     }
     return steps.length ? steps : null;
+  }
+
+  /**
+   * Creator steps can carry filter trees in their parameters (a categorical creator's
+   * `rules` map). Their values follow the same column typing as cohort filters; a step
+   * saved before the migration can still carry string codes, so the run boundary coerces
+   * them against the catalog columns (idempotent).
+   */
+  private coerceTransformationStepParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+    const rules = parameters['rules'];
+    if (!rules || typeof rules !== 'object' || Array.isArray(rules)) return parameters;
+    const variableByCode = this.catalogVariableByCode();
+    const nextRules: Record<string, unknown> = {};
+    for (const [category, filter] of Object.entries(rules as Record<string, unknown>)) {
+      nextRules[category] = this.coerceCategoryFilter(filter, variableByCode);
+    }
+    return { ...parameters, rules: nextRules };
+  }
+
+  private coerceCategoryFilter(filter: unknown, variableByCode: ReadonlyMap<string, any>): unknown {
+    if (!filter || typeof filter !== 'object') return filter;
+    if (Array.isArray((filter as BackendFilter).rules)) {
+      return coerceFilterLogicValues(filter as BackendFilter, variableByCode) ?? filter;
+    }
+    const field = (filter as BackendRule).field;
+    if (typeof field === 'string' && field) {
+      return coerceBackendRuleValues(filter as BackendRule, variableByCode);
+    }
+    return filter;
   }
 
   /**

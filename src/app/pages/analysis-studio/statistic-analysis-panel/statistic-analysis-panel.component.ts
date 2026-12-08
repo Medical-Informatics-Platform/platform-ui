@@ -4539,7 +4539,10 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
     const nextAppliedOutlier = cloneOutlierRules(this.appliedOutlierRules);
     const nextPendingOutlier = cloneOutlierRules(this.pendingOutlierRules);
     outlierCodes.forEach((code) => {
-      const rule = hydratedOutlier[code] ?? this.defaultOutlierRule(code);
+      // Prefer the stored rule, then a rule already in memory (a pre-catalog window can
+      // strip one from the persisted config before the refreshed type re-admits the
+      // variable), and only then the default.
+      const rule = hydratedOutlier[code] ?? this.appliedOutlierRules[code] ?? this.defaultOutlierRule(code);
       nextAppliedOutlier[code] = { ...rule };
       nextPendingOutlier[code] = { ...rule };
     });
@@ -4827,8 +4830,10 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
     appliedPreprocessing?: unknown
   ): string {
     return JSON.stringify({
-      variables: variables.map((variable) => variable.code).sort(),
-      filters: filters.map((variable) => variable.code).sort(),
+      // Code and type: a catalog refresh can retype a restored variable (e.g. `real` to
+      // `continuous`), and type-dependent reconciliation (outlier eligibility) must re-run.
+      variables: variables.map((variable) => `${variable.code}:${variable.type ?? ''}`).sort(),
+      filters: filters.map((variable) => `${variable.code}:${variable.type ?? ''}`).sort(),
       filterLogic,
       appliedPreprocessing,
     });

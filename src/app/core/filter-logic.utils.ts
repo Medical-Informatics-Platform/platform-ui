@@ -100,26 +100,35 @@ function coerceFilterRuleValue(variable: CoercionVariable | undefined, value: un
     : value;
 }
 
+/** Coerces one rule's value(s) against the column its field names; unknown fields pass through. */
+export function coerceBackendRuleValues(
+  rule: BackendRule,
+  variableByCode: ReadonlyMap<string, CoercionVariable | undefined>,
+): BackendRule {
+  const variable = rule.field ? variableByCode.get(String(rule.field)) : undefined;
+  if (!variable) return rule;
+  const value = Array.isArray(rule.value) ? rule.value.map((entry) => coerceFilterRuleValue(variable, entry)) : coerceFilterRuleValue(variable, rule.value);
+  return value === rule.value ? rule : { ...rule, value };
+}
+
 /**
  * Coerces every rule value of a filter tree for the column types the backend holds, looked
  * up by variable code. The editor already coerces on save, but logic hydrated from a stored
  * analysis or an older session can still carry strings; the run boundary coerces again
- * (idempotent: numbers pass through, unparseable strings stay strings).
+ * (idempotent: numbers pass through, unparseable strings stay strings). A logic object
+ * without an array of rules is malformed and passes through untouched.
  */
 export function coerceFilterLogicValues(
   logic: BackendFilter | null | undefined,
   variableByCode: ReadonlyMap<string, CoercionVariable | undefined>,
 ): BackendFilter | null {
   if (!logic) return null;
+  if (!Array.isArray(logic.rules)) return logic;
   const coerceRule = (node: BackendFilterNode): BackendFilterNode => {
     if (Array.isArray((node as BackendFilter).rules)) {
       return { ...(node as BackendFilter), rules: (node as BackendFilter).rules.map(coerceRule) };
     }
-    const rule = node as BackendRule;
-    const variable = rule.field ? variableByCode.get(String(rule.field)) : undefined;
-    if (!variable) return rule;
-    const value = Array.isArray(rule.value) ? rule.value.map((entry) => coerceFilterRuleValue(variable, entry)) : coerceFilterRuleValue(variable, rule.value);
-    return value === rule.value ? rule : { ...rule, value };
+    return coerceBackendRuleValues(node as BackendRule, variableByCode);
   };
   return { ...logic, rules: logic.rules.map(coerceRule) };
 }

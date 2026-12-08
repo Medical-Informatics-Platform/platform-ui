@@ -180,7 +180,7 @@ export class VariablesPanelComponent implements OnDestroy {
     /** Supersedes the in-flight request without queuing a new one. */
     cancel?: boolean;
   }>();
-  private lastModelKey: string | null = null;
+  private lastModel: DataModel | null = null;
 
   constructor() {
     this.setupHistogramPipeline();
@@ -200,15 +200,17 @@ export class VariablesPanelComponent implements OnDestroy {
       const model = this.selectedDataModel();
       if (!model) {
         // A studio reset (e.g. a saved analysis whose pathology is gone) must not leave the old chart up.
-        if (this.lastModelKey !== null) {
-          this.lastModelKey = null;
+        if (this.lastModel !== null) {
+          this.lastModel = null;
           untracked(() => this.clearModelView());
         }
         return;
       }
-      const key = `${model.code}:${model.version}`;
-      if (this.lastModelKey === key) return;
-      this.lastModelKey = key;
+      // Object identity, not code:version: the catalog can swap the model under the same
+      // key with newer metadata (re-coded datasets, migrated types), and any other path
+      // (hydration, a fresh pick) hands over a different object that must rebuild.
+      if (this.lastModel === model) return;
+      this.lastModel = model;
       this.loadVisualizationData();
       if (this.d3Data) {
         this.onSelectedNodeChange(this.d3Data, true);
@@ -523,12 +525,8 @@ export class VariablesPanelComponent implements OnDestroy {
       const fallback = this.analysisStudioService.editingExistingAnalysis()
         ? null
         : models[0] ?? null;
-      // The catalog may carry newer metadata (re-coded datasets, migrated types) under the
-      // same code:version as a restored draft; a different model object means the view the
-      // effect built from the stored draft must be rebuilt, not kept.
-      if (next && current && next !== current) {
-        this.lastModelKey = null;
-      }
+      // The model effect rebuilds on object identity, so a catalog model that differs from
+      // the restored draft (newer metadata under the same code:version) rebuilds the view.
       this.selectedDataModel.set(next ?? fallback);
       this.analysisStudioService.selectedDataModel.set(this.selectedDataModel() ?? null);
       return;

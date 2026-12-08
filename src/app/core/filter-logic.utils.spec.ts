@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BackendFilter, BackendRule } from '../models/filters.model';
-import { coerceFilterLogicValues } from './filter-logic.utils';
+import { coerceBackendRuleValues, coerceFilterLogicValues } from './filter-logic.utils';
 
 describe('coerceFilterLogicValues', () => {
   const variables = new Map<string, any>([
@@ -56,5 +56,16 @@ describe('coerceFilterLogicValues', () => {
     const logic: BackendFilter = { condition: 'AND', rules: [rule('ghost', 'equal', '7')] };
     expect(coerceFilterLogicValues(logic, variables)!.rules[0]).toMatchObject({ field: 'ghost', value: '7' });
     expect(coerceFilterLogicValues(null, variables)).toBeNull();
+  });
+
+  it('passes a malformed logic without an array of rules through untouched', () => {
+    const malformed = { condition: 'AND' } as unknown as BackendFilter;
+    expect(coerceFilterLogicValues(malformed, variables)).toBe(malformed);
+  });
+
+  it('coerces a single backend rule value against its column', () => {
+    const single = rule('sex', 'equal', '1');
+    expect(coerceBackendRuleValues(single, variables)).toMatchObject({ field: 'sex', value: 1 });
+    expect(coerceBackendRuleValues(rule('notes', 'equal', 'M'), variables)).toMatchObject({ value: 'M' });
   });
 });
