@@ -17,6 +17,13 @@ import { DataModel, Group, Variable } from '../models/data-model.interface';
 
 const INTEGER_CODE = /^-?\d+$/;
 
+/**
+ * Exaflow's canonical integer code (`datatypes.is_integer_coded`: `0|-?[1-9][0-9]*`).
+ * Leading-zero codes like `07` and `-0` are text codes for Exaflow, so filter
+ * classification and coercion must not treat them as integers.
+ */
+const CANONICAL_INTEGER_CODE = /^(?:0|-?[1-9][0-9]*)$/;
+
 /** Types whose enumeration codes must be integers. */
 const INTEGER_CODED_TYPES: readonly string[] = ['discrete', 'nominal', 'ordinal', 'binary'];
 
@@ -61,13 +68,13 @@ export function normalizeEnumerationCode(code: unknown): string {
 }
 
 export function isIntegerEnumerationCode(code: unknown): boolean {
-  return INTEGER_CODE.test(normalizeEnumerationCode(code));
+  return CANONICAL_INTEGER_CODE.test(normalizeEnumerationCode(code));
 }
 
 /** A level code as the JSON integer a filter rule on an integer-coded CDE needs; null otherwise. */
 export function enumerationCodeAsInteger(code: unknown): number | null {
   const text = normalizeEnumerationCode(code);
-  if (!INTEGER_CODE.test(text)) return null;
+  if (!CANONICAL_INTEGER_CODE.test(text)) return null;
   const value = Number(text);
   return Number.isSafeInteger(value) ? value : null;
 }
@@ -98,11 +105,13 @@ export function requiresIntegerEnumerationCodes(variable: VariableLike | null | 
 /**
  * Mirrors Exaflow's `is_integer_coded`: a categorical CDE whose declared codes are all integers
  * is an INTEGER column. Created columns (K-means clusters, rule categories) hold text codes.
+ * Identifier columns follow the same rule — exaflow stores visitid as an integer code column —
+ * while text-coded identifiers (legacy visit names such as `BL`) keep their string values.
+ * Exaflow's classifier is `0|-?[1-9][0-9]*`, so leading-zero codes (`07`, `-0`) are text codes.
  */
 export function isIntegerCoded(variable: VariableLike | null | undefined): boolean {
   if (!variable || variable.isCreatedColumn === true) return false;
   if (!['nominal', 'ordinal', 'binary'].includes(normalizedType(variable.type))) return false;
-  if (isIdentifierVariable(variable)) return false;
   const entries = enumerationList(variable.enumerations);
   return entries.length > 0 && entries.every((entry) => isIntegerEnumerationCode(entry.code));
 }

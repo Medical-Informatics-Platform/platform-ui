@@ -496,6 +496,30 @@ describe('FilterConfigModalComponent block builder', () => {
       );
       expect(rule).toMatchObject({ type: 'string', value: 'M' });
     });
+
+    it('sends an integer-coded visitid level as the integer code, typed integer', () => {
+      const rule = exportedRule(
+        { code: 'visitid', label: 'Visit', type: 'nominal', enumerations: [{ code: '1', label: 'Baseline' }, { code: '2', label: 'Follow-up' }] },
+        ['1']
+      );
+      expect(rule).toMatchObject({ field: 'visitid', type: 'integer', input: 'select', value: 1 });
+    });
+
+    it('keeps a text-coded visitid level a string', () => {
+      const rule = exportedRule(
+        { code: 'visitid', label: 'Visit', type: 'nominal', enumerations: [{ code: 'BL', label: 'Baseline' }] },
+        ['BL']
+      );
+      expect(rule).toMatchObject({ field: 'visitid', type: 'string', input: 'select', value: 'BL' });
+    });
+
+    it('keeps a leading-zero visitid code a string, which exaflow stores as text', () => {
+      const rule = exportedRule(
+        { code: 'visitid', label: 'Visit', type: 'nominal', enumerations: [{ code: '07', label: 'Week 7' }] },
+        ['07']
+      );
+      expect(rule).toMatchObject({ field: 'visitid', type: 'string', input: 'select', value: '07' });
+    });
   });
 
   it('reads a bare category-rule condition into one visible condition', () => {

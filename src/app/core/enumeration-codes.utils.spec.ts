@@ -84,6 +84,24 @@ describe('enumeration codes', () => {
       expect(isIntegerCoded({ code: 'age', type: 'discrete', enumerations: levels(1) })).toBe(false);
       expect(isIntegerCoded({ code: 'c', type: 'nominal', isCreatedColumn: true, enumerations: levels(1) })).toBe(false);
     });
+
+    it('is true for integer-coded identifier columns like any other categorical', () => {
+      // Exaflow stores visitid as an integer code column and type-checks filter
+      // values against it, so its level codes must go out as JSON integers too.
+      expect(isIntegerCoded({ code: 'visitid', type: 'nominal', enumerations: levels(1, 2) })).toBe(true);
+      expect(isIntegerCoded({ code: 'subjectcode', type: 'nominal', enumerations: levels(7) })).toBe(true);
+    });
+
+    it('is false for text-coded identifier columns, which exaflow stores as strings', () => {
+      expect(isIntegerCoded({ code: 'visitid', type: 'nominal', enumerations: levels('BL', 'FL1') })).toBe(false);
+    });
+
+    it('is false when a code has a leading zero, which exaflow treats as text', () => {
+      // Exaflow's classifier is `0|-?[1-9][0-9]*`: '07' and '-0' are not integer codes.
+      expect(isIntegerCoded({ code: 'visitid', type: 'nominal', enumerations: levels('07', '1') })).toBe(false);
+      expect(isIntegerCoded({ code: 'visitid', type: 'nominal', enumerations: levels('-0') })).toBe(false);
+      expect(isIntegerCoded({ code: 'sex', type: 'binary', enumerations: levels('0', '1', '-3') })).toBe(true);
+    });
   });
 
   describe('legacy metadata', () => {

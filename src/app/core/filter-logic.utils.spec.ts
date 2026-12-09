@@ -8,6 +8,7 @@ describe('coerceFilterLogicValues', () => {
     ['dataset', { code: 'dataset', type: 'nominal', enumerations: [{ code: '12' }, { code: '13' }] }],
     ['notes', { code: 'notes', type: 'nominal', enumerations: [{ code: 'M' }] }],
     ['age', { code: 'age', type: 'continuous' }],
+    ['visitid', { code: 'visitid', type: 'nominal', enumerations: [{ code: '1', label: 'Baseline' }, { code: '2', label: 'Follow-up' }] }],
   ]);
 
   const rule = (field: string, operator: string, value: unknown): BackendRule => ({
@@ -40,6 +41,33 @@ describe('coerceFilterLogicValues', () => {
     const coerced = coerceFilterLogicValues(logic, variables)!;
     expect(coerced.rules[0]).toMatchObject({ field: 'notes', value: 'M' });
     expect(coerced.rules[1]).toMatchObject({ field: 'sex', value: 'F' });
+  });
+
+  it('sends integer-coded identifier levels as integers', () => {
+    const logic: BackendFilter = {
+      condition: 'AND',
+      rules: [rule('visitid', 'in', ['1', '2'])],
+    };
+    const coerced = coerceFilterLogicValues(logic, variables)!;
+    expect(coerced.rules[0]).toMatchObject({ field: 'visitid', value: [1, 2] });
+  });
+
+  it('keeps text-coded identifier levels as strings', () => {
+    const legacy = new Map<string, any>([
+      ['visitid', { code: 'visitid', type: 'nominal', enumerations: [{ code: 'BL', label: 'Baseline' }] }],
+    ]);
+    const logic: BackendFilter = { condition: 'AND', rules: [rule('visitid', 'equal', 'BL')] };
+    const coerced = coerceFilterLogicValues(logic, legacy)!;
+    expect(coerced.rules[0]).toMatchObject({ field: 'visitid', value: 'BL' });
+  });
+
+  it('keeps leading-zero identifier codes as strings, matching exaflow text codes', () => {
+    const legacy = new Map<string, any>([
+      ['visitid', { code: 'visitid', type: 'nominal', enumerations: [{ code: '07', label: 'Week 7' }, { code: '1', label: 'Baseline' }] }],
+    ]);
+    const logic: BackendFilter = { condition: 'AND', rules: [rule('visitid', 'in', ['07'])] };
+    const coerced = coerceFilterLogicValues(logic, legacy)!;
+    expect(coerced.rules[0]).toMatchObject({ field: 'visitid', value: ['07'] });
   });
 
   it('coerces numerical variables and leaves numbers untouched', () => {
