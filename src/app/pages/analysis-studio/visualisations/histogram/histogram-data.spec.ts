@@ -2,6 +2,7 @@ import {
   MAX_HISTOGRAM_SPLIT_LEVELS,
   buildHistogramSplitOptions,
   buildStackedHistogramSeries,
+  canSplitHistogramNode,
   histogramCacheKey,
   isNominalHistogramNode,
   residualCount,
@@ -49,7 +50,8 @@ describe('histogram split helpers', () => {
         { code: 'sex', label: 'Sex', type: 'nominal', enumerations: ['M', 'F'] },
         { code: 'age', label: 'Age', type: 'nominal', enumerations: ['young', 'old'] },
         { code: 'dataset', label: 'Dataset', type: 'nominal', enumerations: ['a', 'b', 'c'] },
-        { code: 'weight', label: 'Weight', type: 'real' },
+        { code: 'weight', label: 'Weight', type: 'continuous' },
+        { code: 'subjectid', label: 'Subject', type: 'nominal' },
       ],
       datasetLevelCount: 2,
     });
@@ -77,9 +79,12 @@ describe('histogram split helpers', () => {
   });
 
   it('treats nominal and categorical nodes as non-splittable plots', () => {
-    expect(isNominalHistogramNode({ type: 'real' })).toBe(false);
+    expect(isNominalHistogramNode({ type: 'continuous' })).toBe(false);
+    expect(isNominalHistogramNode({ type: 'discrete' })).toBe(false);
     expect(isNominalHistogramNode({ type: 'nominal' })).toBe(true);
-    expect(isNominalHistogramNode({ type: 'real', isCategorical: true })).toBe(true);
+    expect(isNominalHistogramNode({ type: 'ordinal' })).toBe(true);
+    expect(isNominalHistogramNode({ type: 'binary' })).toBe(true);
+    expect(isNominalHistogramNode({ type: 'real' })).toBe(false);
   });
 
   it('keys the histogram cache by variable and split', () => {
@@ -165,5 +170,25 @@ describe('residualCount', () => {
     expect(residualCount(10, series([4, 4, null]), 0)).toBe(2);
     expect(residualCount(10, series([4, 6]), 0)).toBe(0);
     expect(residualCount(null, series([4]), 0)).toBe(0);
+  });
+});
+
+describe('canSplitHistogramNode', () => {
+  it('refuses a free-text categorical CDE, which Exaflow rejects as a histogram input', () => {
+    expect(canSplitHistogramNode({ code: 'subject_id', type: 'nominal' })).toBe(false);
+    expect(canSplitHistogramNode({ code: 'notes', type: 'binary' })).toBe(false);
+  });
+
+  it('accepts a categorical CDE with enumerations and a numerical variable', () => {
+    expect(canSplitHistogramNode({ code: 'sex', type: 'nominal', enumerations: [{ code: '0' }, { code: '1' }] })).toBe(true);
+    expect(canSplitHistogramNode({ code: 'stage', type: 'ordinal', enumerations: [{ code: '1' }] })).toBe(true);
+    expect(canSplitHistogramNode({ code: 'age', type: 'continuous' })).toBe(true);
+  });
+
+  it('refuses groups, legacy text and codeless nodes', () => {
+    expect(canSplitHistogramNode({ code: 'g', type: 'nominal', children: [{ code: 'a' }] })).toBe(false);
+    expect(canSplitHistogramNode({ code: 't', type: 'text' })).toBe(false);
+    expect(canSplitHistogramNode({ code: '  ', type: 'nominal' })).toBe(false);
+    expect(canSplitHistogramNode(null)).toBe(false);
   });
 });

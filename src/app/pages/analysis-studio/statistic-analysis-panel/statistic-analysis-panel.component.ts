@@ -59,6 +59,7 @@ import { getAnalysisGuideLayout } from '../guide/analysis-studio-analysis-guide.
 import { AlgorithmNames } from '../../../core/constants/algorithm.constants';
 import { pluralize } from '../../../core/result-label.utils';
 import { filterOperatorPhrase } from '../../../core/filter-logic.utils';
+import { isCategoricalVariableType, isFreeTextCde, isNumericalVariableType } from '../../../core/data-model.utils';
 import {
   cloneOutlierRules,
   createDefaultOutlierRule,
@@ -3842,13 +3843,14 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
       }
     }
 
-    const nominalVariables = unique.filter(
-      (v) => v?.type === 'nominal' || varsWithCounts.has(v.code)
+    // Free-text CDEs carry no levels and describe skips them, so they have no distribution
+    // to show; keeping them would render an empty chart entry.
+    const distributable = unique.filter((v) => !isFreeTextCde(v));
+    const nominalVariables = distributable.filter(
+      (v) => isCategoricalVariableType(v?.type) || varsWithCounts.has(v.code)
     );
     const nominalCodes = new Set(nominalVariables.map((v) => v.code));
-    const nonNominalVariables = unique.filter(
-      (v) => !nominalCodes.has(v.code) && v?.type !== 'text'
-    );
+    const nonNominalVariables = distributable.filter((v) => !nominalCodes.has(v.code));
     const showDistributions = nonNominalVariables.length > 0 || nominalVariables.length > 0;
     const distributionSubTab = nonNominalVariables.length > 0 ? 'Numeric' : 'Nominal';
 
@@ -4537,7 +4539,10 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
     const nextAppliedOutlier = cloneOutlierRules(this.appliedOutlierRules);
     const nextPendingOutlier = cloneOutlierRules(this.pendingOutlierRules);
     outlierCodes.forEach((code) => {
-      const rule = hydratedOutlier[code] ?? this.defaultOutlierRule(code);
+      // Prefer the stored rule, then a rule already in memory (a pre-catalog window can
+      // strip one from the persisted config before the refreshed type re-admits the
+      // variable), and only then the default.
+      const rule = hydratedOutlier[code] ?? this.appliedOutlierRules[code] ?? this.defaultOutlierRule(code);
       nextAppliedOutlier[code] = { ...rule };
       nextPendingOutlier[code] = { ...rule };
     });
@@ -4825,8 +4830,10 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
     appliedPreprocessing?: unknown
   ): string {
     return JSON.stringify({
-      variables: variables.map((variable) => variable.code).sort(),
-      filters: filters.map((variable) => variable.code).sort(),
+      // Code and type: a catalog refresh can retype a restored variable (e.g. `real` to
+      // `continuous`), and type-dependent reconciliation (outlier eligibility) must re-run.
+      variables: variables.map((variable) => `${variable.code}:${variable.type ?? ''}`).sort(),
+      filters: filters.map((variable) => `${variable.code}:${variable.type ?? ''}`).sort(),
       filterLogic,
       appliedPreprocessing,
     });
@@ -4869,11 +4876,11 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
   }
 
   private isNumericVariable(variable: VariableRow): boolean {
-    return ['real', 'int', 'integer', 'numeric', 'number'].includes(String(variable.type ?? '').toLowerCase());
+    return isNumericalVariableType(variable.type);
   }
 
   isCategoricalVariable(variable: VariableRow): boolean {
-    return String(variable.type ?? '').toLowerCase() === 'nominal' || !!variable.enumerations?.length;
+    return isCategoricalVariableType(variable.type) || !!variable.enumerations?.length;
   }
 
   private enumCodes(variable: VariableRow): string[] {

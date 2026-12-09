@@ -1,4 +1,5 @@
 import { UnavailableVariablesMap, unavailableTooltipFor } from '../../../../core/variable-availability.utils';
+import { isCategoricalVariableType, isFreeTextCde } from '../../../../core/data-model.utils';
 
 /** Grouping CDE present in every data model. Always offered as a histogram split. */
 export const DATASET_VARIABLE_CODE = 'dataset';
@@ -80,7 +81,6 @@ export interface HistogramSplitVariable {
   label?: string | null;
   name?: string | null;
   type?: string | null;
-  isCategorical?: boolean;
   enumerations?: unknown[] | null;
 }
 
@@ -100,14 +100,11 @@ export function histogramCacheKey(variableCode: string, splitCode: string): stri
 export function isNominalHistogramNode(
   node: {
     type?: string | null;
-    isCategorical?: boolean;
     enumerations?: unknown[] | null;
   } | null | undefined
 ): boolean {
   if (!node) return false;
-  const type = String(node.type ?? '').toLowerCase();
-  if (type === 'nominal' || type === 'text') return true;
-  if (node.isCategorical) return true;
+  if (isCategoricalVariableType(node.type)) return true;
   return Array.isArray(node.enumerations) && node.enumerations.length > 0;
 }
 
@@ -121,12 +118,15 @@ export function canSplitHistogramNode(
   node: {
     code?: unknown;
     type?: string | null;
+    enumerations?: unknown[] | null;
     children?: unknown[];
   } | null | undefined
 ): boolean {
   if (!node) return false;
   if (!String(node.code ?? '').trim()) return false;
   if (Array.isArray(node.children) && node.children.length > 0) return false;
+  // Free text has no categories to split by, and Exaflow rejects it as a histogram input.
+  if (isFreeTextCde(node)) return false;
   return String(node.type ?? '').toLowerCase() !== 'text';
 }
 
@@ -156,7 +156,8 @@ export function buildHistogramSplitOptions(input: {
   for (const variable of input.selectedVariables) {
     const code = String(variable.code ?? '').trim();
     if (!code || code.toLowerCase() === DATASET_VARIABLE_CODE || code === plotted) continue;
-    if (!isNominalHistogramNode(variable)) continue;
+    // Split levels come from enumerations; free-text categoricals have none and Exaflow rejects them.
+    if (!isNominalHistogramNode(variable) || !variable.enumerations?.length) continue;
     const label = String(variable.label ?? variable.name ?? variable.code);
     const levelCount = variable.enumerations?.length ?? 0;
     const unavailableTitle = unavailableTooltipFor(input.unavailableVariables, { code });

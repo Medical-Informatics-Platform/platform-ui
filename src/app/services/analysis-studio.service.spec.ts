@@ -6,6 +6,7 @@ import { SessionStorageService } from './session-storage.service';
 import { ErrorService } from './error.service';
 import { DataModel } from '../models/data-model.interface';
 import { AnalysisPreprocessingStep } from '../models/backend-algorithms.model';
+import { mapSpecificationsToAlgorithmConfigs } from '../core/algorithm-mappers';
 import { CreatorName } from '../core/transformation-steps.utils';
 
 /** Store creator cards the way the Transformation stage does: one step per card, ids by position. */
@@ -25,8 +26,8 @@ describe('AnalysisStudioService', () => {
     inputdata: {
       data_model: { label: '', desc: '', types: [] },
       datasets: { label: '', desc: '', types: [] },
-      y: { label: '', desc: '', types: ['real'], required: true, max_count: 1 },
-      x: { label: '', desc: '', types: ['real'] },
+      y: { label: '', desc: '', types: ['numerical'], required: true, max_count: 1 },
+      x: { label: '', desc: '', types: ['numerical'] },
       filter: { label: '', desc: '', types: [], required: false, max_count: 1 }
     },
     parameters: {
@@ -48,8 +49,8 @@ describe('AnalysisStudioService', () => {
     inputdata: {
       data_model: { label: '', desc: '', types: [] },
       datasets: { label: '', desc: '', types: [] },
-      y: { label: '', desc: '', types: ['text'], required: true },
-      x: { label: '', desc: '', types: ['text'] },
+      y: { label: '', desc: '', types: ['nominal', 'ordinal', 'binary'], required: true },
+      x: { label: '', desc: '', types: ['nominal', 'ordinal', 'binary'] },
       filter: { label: '', desc: '', types: [] }
     },
     parameters: {}
@@ -63,8 +64,8 @@ describe('AnalysisStudioService', () => {
     inputdata: {
       data_model: { label: '', desc: '', types: [] },
       datasets: { label: '', desc: '', types: [] },
-      y: { label: '', desc: '', types: ['real'], required: true },
-      x: { label: '', desc: '', types: ['real'] },
+      y: { label: '', desc: '', types: ['numerical'], required: true },
+      x: { label: '', desc: '', types: ['numerical'] },
       filter: { label: '', desc: '', types: [] }
     },
     parameters: {},
@@ -87,8 +88,8 @@ describe('AnalysisStudioService', () => {
     inputdata: {
       data_model: { label: '', desc: '', types: [] },
       datasets: { label: '', desc: '', types: [] },
-      y: { label: '', desc: '', types: ['real'], required: true },
-      x: { label: '', desc: '', types: ['real'], required: false },
+      y: { label: '', desc: '', types: ['numerical'], required: true },
+      x: { label: '', desc: '', types: ['numerical'], required: false },
       filter: { label: '', desc: '', types: [], required: false, max_count: 1 },
     },
     parameters: {},
@@ -102,8 +103,8 @@ describe('AnalysisStudioService', () => {
     inputdata: {
       data_model: { label: '', desc: '', types: [] },
       datasets: { label: '', desc: '', types: [] },
-      y: { label: '', desc: '', types: ['real'], required: true },
-      x: { label: '', desc: '', types: ['real'], required: true },
+      y: { label: '', desc: '', types: ['numerical'], required: true },
+      x: { label: '', desc: '', types: ['numerical'], required: true },
       filter: { label: '', desc: '', types: [], required: false, max_count: 1 },
     },
     parameters: {},
@@ -117,7 +118,7 @@ describe('AnalysisStudioService', () => {
     inputdata: {
       data_model: { label: '', desc: '', types: [] },
       datasets: { label: '', desc: '', types: [] },
-      y: { label: 'Variables', desc: '', types: ['real', 'int'], required: true },
+      y: { label: 'Variables', desc: '', types: ['numerical'], required: true },
       filter: { label: '', desc: '', types: [] },
     },
     parameters: {
@@ -142,7 +143,7 @@ describe('AnalysisStudioService', () => {
     inputdata: {
       data_model: { label: '', desc: '', types: [] },
       datasets: { label: '', desc: '', types: [] },
-      y: { label: 'Variables', desc: '', types: ['real', 'int'], required: true },
+      y: { label: 'Variables', desc: '', types: ['numerical'], required: true },
       filter: { label: '', desc: '', types: [] },
     },
     parameters: {},
@@ -189,9 +190,9 @@ describe('AnalysisStudioService', () => {
     version: '1',
     label: 'Data Model',
     variables: [
-      { code: 'age', label: 'Age', type: 'real' } as any,
-      { code: 'sex', label: 'Sex', type: 'nominal' } as any,
-      { code: 'site', label: 'Site', type: 'nominal' } as any,
+      { code: 'age', label: 'Age', type: 'continuous' } as any,
+      { code: 'sex', label: 'Sex', type: 'nominal', enumerations: [{ code: 'M', label: 'Male' }, { code: 'F', label: 'Female' }] } as any,
+      { code: 'site', label: 'Site', type: 'nominal', enumerations: [{ code: 'A', label: 'A' }] } as any,
     ],
     groups: [],
     datasets: ['ds1'],
@@ -289,6 +290,58 @@ describe('AnalysisStudioService', () => {
     sessionStorage.clear();
   });
 
+
+  it('refreshes restored role metadata from the loaded catalog', () => {
+    service.selectedDataModel.set(mockDataModel);
+    // A draft saved before the type-vocabulary migration stored `real` for Age.
+    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'real' }]);
+
+    expect(service.algorithmY()[0].type).toBe('continuous');
+  });
+
+  it('keeps restored role nodes as stored when no catalog is loaded', () => {
+    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'real' }]);
+
+    expect(service.algorithmY()[0].type).toBe('real');
+  });
+
+  it('refreshes restored pool metadata from the loaded catalog', () => {
+    service.selectedDataModel.set(mockDataModel);
+    // A draft saved before the type-vocabulary migration stored `real` for Age.
+    service.setVariables([{ code: 'age', label: 'Age', type: 'real' }]);
+
+    expect(service.selectedVariables()[0].type).toBe('continuous');
+  });
+
+  it('keeps restored pool nodes as stored when no catalog is loaded', () => {
+    service.setVariables([{ code: 'age', label: 'Age', type: 'real' }]);
+
+    expect(service.selectedVariables()[0].type).toBe('real');
+  });
+
+  it('refreshes restored filter chips from the loaded catalog', () => {
+    service.selectedDataModel.set(mockDataModel);
+    // A draft saved before the migration stored `real` for Age on a filter chip.
+    service.setFilters([{ code: 'age', label: 'Age', type: 'real' }]);
+
+    expect(service.selectedFilters()[0].type).toBe('continuous');
+  });
+
+  it('keeps restored filter chips as stored when no catalog is loaded', () => {
+    service.setFilters([{ code: 'age', label: 'Age', type: 'real' }]);
+
+    expect(service.selectedFilters()[0].type).toBe('real');
+  });
+
+  it('skips the describe preview when every selected variable is free text', () => {
+    service.setVariables([{ code: 'subject_id', label: 'Subject ID', type: 'nominal' }]);
+
+    let result: unknown = 'unset';
+    service.loadDescriptiveOverview(['subject_id']).subscribe((value) => (result = value));
+
+    // No request goes out: describe needs at least one outcome.
+    expect(result).toBeNull();
+  });
 
   it('builds request body for histogram with active data model and datasets', () => {
     // Arrange
@@ -512,16 +565,16 @@ describe('AnalysisStudioService', () => {
           data_model: { label: '', desc: '', types: [] },
           datasets: { label: '', desc: '', types: [] },
           validation_datasets: { label: '', desc: '', types: [] },
-          y: { label: '', desc: '', types: ['real'], max_count: 1 },
-          x: { label: '', desc: '', types: ['real'] },
+          y: { label: '', desc: '', types: ['numerical'], max_count: 1 },
+          x: { label: '', desc: '', types: ['numerical'] },
           filter: { label: '', desc: '', types: [] },
         },
       } as any,
     });
 
     service.setVariables([
-      { code: 'y1', label: 'Y1', type: 'real' } as any,
-      { code: 'x1', label: 'X1', type: 'real' } as any,
+      { code: 'y1', label: 'Y1', type: 'continuous' } as any,
+      { code: 'x1', label: 'X1', type: 'continuous' } as any,
     ]);
 
     const body = service.buildRequestBody('validation_algo', ['y1'], ['x1']);
@@ -587,7 +640,7 @@ describe('AnalysisStudioService', () => {
   it('does not add default preprocessing for outlier_report requests', () => {
     service.selectedDataModel.set(mockDataModel);
     service.setSelectedDatasets(['ds1']);
-    service.setVariables([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setVariables([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
 
     const body = service.buildRequestBody('outlier_report', ['age']);
 
@@ -625,7 +678,7 @@ describe('AnalysisStudioService', () => {
 
 
   it('keeps the selected algorithm when current selections make it unavailable', () => {
-    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
     const selected = service.backendAlgorithms()['mock_algo'];
     service.selectedAlgorithm.set(selected);
 
@@ -923,11 +976,11 @@ describe('AnalysisStudioService', () => {
   it('loads outlier report previews with outlier parameters and upstream missing preprocessing', () => new Promise<void>((done) => {
     service.selectedDataModel.set(mockDataModel);
     service.setVariables([
-      { code: 'age', label: 'Age', type: 'real' } as any,
-      { code: 'bmi', label: 'BMI', type: 'real' } as any,
+      { code: 'age', label: 'Age', type: 'continuous' } as any,
+      { code: 'bmi', label: 'BMI', type: 'continuous' } as any,
     ]);
-    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'real' } as any]);
-    service.setAlgorithmX([{ code: 'bmi', label: 'BMI', type: 'real' } as any]);
+    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
+    service.setAlgorithmX([{ code: 'bmi', label: 'BMI', type: 'continuous' } as any]);
 
     service.loadOutlierReportPreview(
       ['age', 'bmi'],
@@ -974,9 +1027,9 @@ describe('AnalysisStudioService', () => {
 
   it('keeps nominal variables and numeric covariates in distinct outlier report input roles', () => new Promise<void>((done) => {
     service.selectedDataModel.set(mockDataModel);
-    service.setVariables([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setVariables([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
     service.setAlgorithmY([{ code: 'sex', label: 'Sex', type: 'nominal' } as any]);
-    service.setAlgorithmX([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setAlgorithmX([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
 
     service.loadOutlierReportPreview(
       ['age'],
@@ -1007,8 +1060,8 @@ describe('AnalysisStudioService', () => {
 
   it('sends covariate-only outlier report codes through y only', () => new Promise<void>((done) => {
     service.selectedDataModel.set(mockDataModel);
-    service.setVariables([{ code: 'age', label: 'Age', type: 'real' } as any]);
-    service.setAlgorithmX([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setVariables([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
+    service.setAlgorithmX([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
 
     service.loadOutlierReportPreview(
       ['age'],
@@ -1094,6 +1147,107 @@ describe('AnalysisStudioService', () => {
     expect(resetWarnings.length).toBe(1);
   });
 
+  it('keeps the draft when an empty dataset selection is a reconciliation, not a user reset', () => {
+    service.setSelectedDatasets(['ds1']);
+    service.setVariables([{ code: 'age', label: 'Age' } as any]);
+    service.setFilters([{ code: 'sex', label: 'Sex' } as any]);
+
+    const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
+    // The variables panel drops dataset codes the catalog no longer knows: nothing resolves.
+    service.setSelectedDatasets([], { preserveDraft: true });
+    TestBed.flushEffects();
+
+    expect(service.selectedVariables()).toHaveLength(1);
+    expect(service.selectedFilters()).toHaveLength(1);
+    expect(warn.mock.calls.filter((args) => String(args[0]).includes('No datasets selected'))).toHaveLength(0);
+
+    // A plain empty write is still a user reset and clears the draft.
+    service.setSelectedDatasets(['ds1']);
+    service.setSelectedDatasets([]);
+    TestBed.flushEffects();
+
+    expect(service.selectedVariables()).toEqual([]);
+    expect(service.selectedFilters()).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it('disarms a preserved-draft write when a nonempty selection lands before the flush', () => {
+    service.setSelectedDatasets(['chuv']);
+    service.setVariables([{ code: 'age', label: 'Age' } as any]);
+    const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
+
+    // A reconciliation empties the selection, then the user picks a dataset before the
+    // effect flushes: the flag must not stay armed for a later user clear.
+    service.setSelectedDatasets([], { preserveDraft: true });
+    service.setSelectedDatasets(['ds1']);
+    TestBed.flushEffects();
+    httpMock.expectOne('/services/data-models').flush([]);
+
+    service.setSelectedDatasets([]);
+    TestBed.flushEffects();
+
+    expect(service.selectedVariables()).toEqual([]);
+    expect(warn.mock.calls.filter((args) => String(args[0]).includes('No datasets selected'))).toHaveLength(1);
+    warn.mockRestore();
+  });
+
+  it('coerces hydrated filter values against the column types at the run boundary', () => {
+    service.selectedDataModel.set({
+      uuid: 'm', label: 'M', code: 'dm', version: '1', released: true,
+      variables: [
+        { code: 'age', label: 'Age', type: 'continuous' },
+        { code: 'sex', label: 'Sex', type: 'binary', enumerations: [{ code: '0', label: 'Male' }, { code: '1', label: 'Female' }] },
+        { code: 'notes', label: 'Notes', type: 'nominal', enumerations: [{ code: 'M', label: 'Male' }] },
+        { code: 'dataset', label: 'Dataset', type: 'nominal', enumerations: [{ code: '12', label: 'EDSD' }, { code: '13', label: 'PPMI' }] },
+      ],
+      groups: [],
+      datasets: ['ds1'],
+    } as any);
+    // Logic hydrated from a stored analysis can still carry string values.
+    service.setFilterLogic({
+      condition: 'AND',
+      rules: [
+        { id: 'r1', field: 'sex', type: 'string', input: 'select', operator: 'equal', value: '1' },
+        { id: 'r2', field: 'notes', type: 'string', input: 'select', operator: 'equal', value: 'M' },
+        { id: 'r3', field: 'age', type: 'real', input: 'number', operator: 'greater', value: '60' },
+        { id: 'r4', field: 'dataset', type: 'string', input: 'select', operator: 'in', value: ['12', '13'] },
+      ],
+    });
+
+    const filters = service.requestFilters();
+    expect(filters?.rules[0]).toMatchObject({ field: 'sex', value: 1 });
+    expect(filters?.rules[1]).toMatchObject({ field: 'notes', value: 'M' });
+    expect(filters?.rules[2]).toMatchObject({ field: 'age', value: 60 });
+    // Picked dataset codes go out as the integers the column holds.
+    expect(filters?.rules[3]).toMatchObject({ field: 'dataset', value: [12, 13] });
+  });
+
+  it('coerces hydrated categorical creator rule values at the run boundary', () => {
+    service.selectedDataModel.set({
+      uuid: 'm', label: 'M', code: 'dm', version: '1', released: true,
+      variables: [
+        { code: 'sex', label: 'Sex', type: 'binary', enumerations: [{ code: '0', label: 'Male' }, { code: '1', label: 'Female' }] },
+      ],
+      groups: [],
+      datasets: ['ds1'],
+    } as any);
+    // A step saved before the migration can carry string codes in its category rules,
+    // both as filter trees and as single rules.
+    setCreators(service, 'categorical_column_creator', [{
+      new_column_names: ['sex_group'],
+      strategy: 'filter_rules',
+      rules: {
+        female: { condition: 'AND', rules: [{ id: 'r1', field: 'sex', type: 'string', input: 'select', operator: 'equal', value: '1' }] },
+        male: { id: 'r2', field: 'sex', type: 'string', input: 'select', operator: 'equal', value: '0' },
+      },
+    }]);
+
+    const steps = service.buildTransformationDescribePreprocessing();
+    const rules = (steps?.[0].parameters as any).rules;
+    expect(rules.female.rules[0]).toMatchObject({ field: 'sex', value: 1 });
+    expect(rules.male).toMatchObject({ field: 'sex', value: 0 });
+  });
+
   it('resetStudioState clears selections and errors', () => {
     const errorService = TestBed.inject(ErrorService);
 
@@ -1151,7 +1305,7 @@ describe('AnalysisStudioService', () => {
   it('runs describe through the kept-run endpoint so it can be saved too', () => {
     service.selectedDataModel.set(mockDataModel);
     service.setSelectedDatasets(['ds1']);
-    service.setVariables([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setVariables([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
     service.selectedAlgorithm.set(service.backendAlgorithms()['describe']);
 
     service.runSelectedAlgorithm()!.subscribe();
@@ -1202,10 +1356,10 @@ describe('AnalysisStudioService', () => {
   });
 
   it('keeps an algorithm available when multiple filter variables are selected', () => {
-    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'real' } as any]);
+    service.setAlgorithmY([{ code: 'age', label: 'Age', type: 'continuous' } as any]);
     service.setFilters([
-      { code: 'age', label: 'Age', type: 'real' } as any,
-      { code: 'event_type', label: 'Event Type', type: 'text' } as any,
+      { code: 'age', label: 'Age', type: 'continuous' } as any,
+      { code: 'event_type', label: 'Event Type', type: 'nominal' } as any,
     ]);
 
     expect(service.isAlgorithmAvailable('mock_algo')).toBe(true);
@@ -1281,8 +1435,8 @@ describe('AnalysisStudioService', () => {
         label: 'Binned Mann-Whitney U Test',
         description: '',
         inputdata: {
-          y: { label: 'Outcome', desc: '', types: ['real', 'int'], required: true, max_count: 1 },
-          x: { label: 'Grouping variable', desc: '', types: ['text'], stattypes: ['nominal'], required: true, max_count: 1 },
+          y: { label: 'Outcome', desc: '', types: ['numerical'], required: true, max_count: 1 },
+          x: { label: 'Grouping variable', desc: '', types: ['nominal'], required: true, max_count: 1 },
         },
         configSchema: [
           { key: 'alt_hypothesis', label: 'Alternative hypothesis', type: 'select', options: ['two-sided', 'less', 'greater'], required: true },
@@ -2630,7 +2784,7 @@ describe('AnalysisStudioService', () => {
       });
 
       const node = service.algorithmAssignableVariables().find((v) => v.code === 'pca_pc1');
-      expect(node?.type).toBe('real');
+      expect(node?.type).toBe('continuous');
     });
 
     it('clears every transformation step in one write', () => {
@@ -2690,6 +2844,68 @@ describe('AnalysisStudioService', () => {
 
       expect(service.upsertTransformation({ ...pcaAStep })).toBe(true);
       expect(service.appliedTransformations()).toBe(before);
+    });
+  });
+  describe('catalog CDE metadata', () => {
+    it('keeps integer codes as strings and reports no issue for a current data model', () => {
+      let loaded: any[] = [];
+      service.loadAllDataModels().subscribe((models) => (loaded = models));
+      httpMock.expectOne('/services/data-models').flush([
+        {
+          uuid: 'u', label: 'Dementia', code: 'dementia', version: '1', released: true,
+          datasets: [{ code: '12', label: 'EDSD' }],
+          variables: [{ code: 'sex', label: 'Sex', type: 'binary', enumerations: [{ code: '0', label: 'Male' }, { code: 1, label: 'Female' }] }],
+        },
+      ]);
+      expect(loaded[0].variables[0].enumerations).toEqual([
+        { code: '0', label: 'Male' },
+        { code: '1', label: 'Female' },
+      ]);
+      expect(service.cdeMetadataIssues()).toEqual([]);
+      expect(TestBed.inject(ErrorService).error()).toBeNull();
+    });
+
+    it('converts the old sql_type/isCategorical shape and tells the user', () => {
+      let loaded: any[] = [];
+      service.loadAllDataModels().subscribe((models) => (loaded = models));
+      httpMock.expectOne('/services/data-models').flush([
+        {
+          uuid: 'u', label: 'Old', code: 'old', version: '1', released: true,
+          variables: [
+            { code: 'age', label: 'Age', type: 'real', sql_type: 'real', isCategorical: 'false' },
+            { code: 'sex', label: 'Sex', type: 'nominal', sql_type: 'text', isCategorical: 'true', enumerations: [{ code: 'M', label: 'Male' }] },
+          ],
+        },
+      ]);
+      expect(loaded[0].variables[0]).toEqual({ code: 'age', label: 'Age', type: 'continuous' });
+      expect(loaded[0].variables[1].enumerations).toEqual([{ code: 'M', label: 'Male' }]);
+      expect(service.cdeMetadataIssues().map((issue) => issue.variable)).toEqual(['age', 'age', 'age', 'sex', 'sex', 'sex']);
+      expect(TestBed.inject(ErrorService).error()).toContain('does not follow the current CDE format');
+    });
+  });
+  describe('algorithmEnabled', () => {
+    it('matches categorical variables to slots one-to-one', () => {
+      const field = { label: '', desc: '', types: ['text'] };
+      const slot = (types: string[]) => ({ label: '', desc: '', types, required: true });
+      const spec = (name: string, y: any) => ({
+        name, label: name, desc: '', y, requires_validation_datasets: false, parameters: {}, required_preprocessing: [],
+      });
+      service.backendAlgorithms.set(
+        mapSpecificationsToAlgorithmConfigs(
+          { data_model: field, datasets: field, filters: field, variables: field },
+          [],
+          [
+            spec('needs_binary', slot(['binary'])),
+            spec('needs_ordinal', slot(['ordinal'])),
+            spec('any_categorical', slot(['nominal', 'ordinal', 'binary'])),
+          ] as any
+        )
+      );
+
+      expect(service.algorithmEnabled('binary')).toEqual(['needs_binary', 'any_categorical']);
+      expect(service.algorithmEnabled('ordinal')).toEqual(['needs_ordinal', 'any_categorical']);
+      expect(service.algorithmEnabled('nominal')).toEqual(['any_categorical']);
+      expect(service.algorithmEnabled('continuous')).toEqual([]);
     });
   });
 });

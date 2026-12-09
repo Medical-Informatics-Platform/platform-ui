@@ -13,6 +13,8 @@ import {
   isUnaryFilterOperator,
 } from '../../../../core/filter-logic.utils';
 import { unavailableDatasetsFor, unavailableTooltipFor, unavailableVariableTooltip } from '../../../../core/variable-availability.utils';
+import { isCategoricalVariableType, isNumericalVariableType } from '../../../../core/data-model.utils';
+import { enumerationCodeAsInteger, isIntegerCoded } from '../../../../core/enumeration-codes.utils';
 
 type GroupCondition = 'AND' | 'OR';
 type FilterBlock = FilterGroupBlock | FilterConditionBlock;
@@ -540,10 +542,15 @@ export class FilterConfigModalComponent {
     };
   }
 
+  /**
+   * Exaflow type-checks a rule value against the column: numerical and integer-coded categorical
+   * columns (nominal, ordinal, binary, dataset) take JSON numbers, so a picked level code goes out
+   * as an integer; text-coded columns keep the string.
+   */
   private coerceValue(variable: any | null, value: string): unknown {
-    const type = String(variable?.type ?? '').toLowerCase();
+    if (isIntegerCoded(variable)) return enumerationCodeAsInteger(value) ?? value;
     const numeric = Number(value);
-    return (type === 'real' || type === 'integer') && value.trim() !== '' && Number.isFinite(numeric)
+    return isNumericalVariableType(variable?.type) && value.trim() !== '' && Number.isFinite(numeric)
       ? numeric
       : value;
   }
@@ -578,15 +585,15 @@ export class FilterConfigModalComponent {
 
   private detectType(field: string): 'string' | 'integer' | 'real' {
     const variable = this.allFilterVariables().find((entry) => entry.code === field);
-    if (variable?.type === 'integer') return 'integer';
-    if (variable?.type === 'real') return 'real';
+    if (variable?.type === 'discrete' || isIntegerCoded(variable)) return 'integer';
+    if (variable?.type === 'continuous') return 'real';
     return 'string';
   }
 
   private detectInput(field: string): 'text' | 'number' | 'select' {
     const variable = this.allFilterVariables().find((entry) => entry.code === field);
-    if (variable?.type === 'integer' || variable?.type === 'real') return 'number';
-    if (variable?.type === 'nominal') return 'select';
+    if (isNumericalVariableType(variable?.type)) return 'number';
+    if (variable?.enumerations?.length) return 'select';
     return 'text';
   }
 
@@ -655,8 +662,9 @@ export class FilterConfigModalComponent {
     const seen = new Map<string, any>();
     variables.forEach((variable) => {
       if (!variable?.code || seen.has(variable.code)) return;
-      const type = String(variable.type ?? '').toLowerCase();
-      if (!['real', 'integer', 'nominal'].includes(type)) return;
+      // Categorical CDEs without enumerations are free text and cannot be filtered.
+      const categoricalWithValues = isCategoricalVariableType(variable.type) && !!variable.enumerations?.length;
+      if (!isNumericalVariableType(variable.type) && !categoricalWithValues) return;
       seen.set(variable.code, {
         code: variable.code,
         label: variable.label,

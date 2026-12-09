@@ -3,8 +3,6 @@ export interface Variable {
   label: string;
   code?: string;
   description?: string;
-  sql_type?: string;
-  isCategorical?: boolean;
   enumerations?: EnumValue[];
   type?: string;
   methodology?: string;
@@ -13,9 +11,14 @@ export interface Variable {
   maxValue?: number;
 }
 
+/**
+ * A level of a categorical CDE. Non-continuous CDEs carry integer codes (binary: 0 and 1),
+ * held as the string of the integer (`"1"`); `label` is the readable level shown to users.
+ * See core/enumeration-codes.utils.ts.
+ */
 interface EnumValue {
-  label: string;  // UI label
-  code: any;    //  backend value
+  label: string;
+  code: string;
 }
 
 // Interface for a Group in the data model
@@ -48,8 +51,6 @@ export interface D3HierarchyNode {
   value?: number;  // Optional, as this may only be used for leaf nodes
   code?: string;
   description?: string;
-  sql_type?: string;
-  isCategorical?: boolean;
   enumerations?: any[];
   type?: string;
   methodology?: string;

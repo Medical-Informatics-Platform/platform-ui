@@ -1,7 +1,7 @@
 import type { Mock } from 'vitest';
 import { provideZonelessChangeDetection, signal, ElementRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { ErrorService } from '../../../services/error.service';
 import { AnalysisStudioService } from '../../../services/analysis-studio.service';
 import { CsvExportService } from '../../../services/csv-export.service';
@@ -78,7 +78,7 @@ describe('VariablesPanelComponent bubble selection', () => {
   it('does not auto-add a variable on single bubble click', () => {
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    const node = { code: 'age_value', label: 'Age', type: 'real' };
+    const node = { code: 'age_value', label: 'Age', type: 'continuous' };
 
     const selectSpy = vi.spyOn(component, 'onSelectedNodeChange').mockReturnValue(undefined);
     const addSpy = vi.spyOn(component, 'addVariableFromBubble').mockReturnValue(undefined);
@@ -93,7 +93,7 @@ describe('VariablesPanelComponent bubble selection', () => {
   it('keeps double click as the explicit add action', () => {
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    const node = { code: 'age_value', label: 'Age', type: 'real' };
+    const node = { code: 'age_value', label: 'Age', type: 'continuous' };
 
     const selectSpy = vi.spyOn(component, 'onSelectedNodeChange').mockReturnValue(undefined);
     const addSpy = vi.spyOn(component, 'addVariableFromBubble').mockReturnValue(undefined);
@@ -107,26 +107,26 @@ describe('VariablesPanelComponent bubble selection', () => {
   it('adds the selected node when it is not in the pool', () => {
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    component.selectedNode = { code: 'age_value', label: 'Age', type: 'real' };
+    component.selectedNode = { code: 'age_value', label: 'Age', type: 'continuous' };
 
     component.toggleSelectedNodeInPool();
 
     expect(analysisStudioService.addVariableAndEnrich).toHaveBeenCalledWith({
       code: 'age_value',
       label: 'Age',
-      type: 'real',
+      type: 'continuous',
     });
     expect(analysisStudioService.setVariables).not.toHaveBeenCalled();
   });
 
   it('removes the selected node when it is already in the pool', () => {
     analysisStudioService.selectedVariables.set([
-      { code: 'age_value', label: 'Age', type: 'real' },
+      { code: 'age_value', label: 'Age', type: 'continuous' },
       { code: 'sex_value', label: 'Sex', type: 'string' },
     ]);
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    component.selectedNode = { code: 'age_value', label: 'Age', type: 'real' };
+    component.selectedNode = { code: 'age_value', label: 'Age', type: 'continuous' };
 
     component.toggleSelectedNodeInPool();
 
@@ -140,7 +140,7 @@ describe('VariablesPanelComponent bubble selection', () => {
     analysisStudioService.unavailableVariables.set(new Map([['age_value', ['Dataset A']]]));
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    const node = { code: 'age_value', label: 'Age', type: 'real' };
+    const node = { code: 'age_value', label: 'Age', type: 'continuous' };
     component.d3Data = {
       code: 'root',
       label: 'Root',
@@ -179,7 +179,7 @@ describe('VariablesPanelComponent bubble selection', () => {
     analysisStudioService.unavailableVariables.set(new Map([['sex_value', ['Dataset A']]]));
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    const age = { code: 'age_value', label: 'Age', type: 'real' };
+    const age = { code: 'age_value', label: 'Age', type: 'continuous' };
     const sex = { code: 'sex_value', label: 'Sex', type: 'string' };
     component.selectedNode = { code: 'demo', label: 'Demographics', children: [age, sex] };
 
@@ -193,7 +193,7 @@ describe('VariablesPanelComponent bubble selection', () => {
     analysisStudioService.unavailableVariables.set(new Map([['age_value', ['Dataset A']]]));
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    component.selectedNode = { code: 'age_value', label: 'Age', type: 'real' };
+    component.selectedNode = { code: 'age_value', label: 'Age', type: 'continuous' };
 
     expect(component.selectionToggleDisabled()).toBe(true);
     expect(component.selectionToggleTitle()).toBe('Not available in the selected datasets');
@@ -202,11 +202,11 @@ describe('VariablesPanelComponent bubble selection', () => {
   });
 
   it('still removes a pooled variable that became unavailable', () => {
-    analysisStudioService.selectedVariables.set([{ code: 'age_value', label: 'Age', type: 'real' }]);
+    analysisStudioService.selectedVariables.set([{ code: 'age_value', label: 'Age', type: 'continuous' }]);
     analysisStudioService.unavailableVariables.set(new Map([['age_value', ['Dataset A']]]));
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    component.selectedNode = { code: 'age_value', label: 'Age', type: 'real' };
+    component.selectedNode = { code: 'age_value', label: 'Age', type: 'continuous' };
 
     expect(component.selectionToggleDisabled()).toBe(false);
     component.toggleSelectedNodeInPool();
@@ -217,7 +217,7 @@ describe('VariablesPanelComponent bubble selection', () => {
     analysisStudioService.selectedDatasets.set([]);
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    component.selectedNode = { code: 'age_value', label: 'Age', type: 'real' };
+    component.selectedNode = { code: 'age_value', label: 'Age', type: 'continuous' };
 
     component.toggleSelectedNodeInPool();
 
@@ -522,7 +522,7 @@ describe('VariablesPanelComponent bubble selection', () => {
   it('captions a selected variable as a distribution', () => {
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    const node = { code: 'age_value', label: 'Age', type: 'real' };
+    const node = { code: 'age_value', label: 'Age', type: 'continuous' };
 
     component.onSelectedNodeChange(node);
 
@@ -537,7 +537,7 @@ describe('VariablesPanelComponent bubble selection', () => {
       code: 'acute_treatment',
       label: 'Acute treatment',
       children: [
-        { code: 'age_value', label: 'Age', type: 'real', children: [{ code: 'a', label: 'A' }] },
+        { code: 'age_value', label: 'Age', type: 'continuous', children: [{ code: 'a', label: 'A' }] },
       ],
     };
 
@@ -552,11 +552,11 @@ describe('VariablesPanelComponent bubble selection', () => {
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
     analysisStudioService.selectedVariables.set([
-      { code: 'age', label: 'Age', type: 'real' },
+      { code: 'age', label: 'Age', type: 'continuous' },
       { code: 'sex', label: 'Sex', type: 'nominal', enumerations: [{ code: 'F' }, { code: 'M' }] },
     ]);
 
-    component.onSelectedNodeChange({ code: 'age', label: 'Age', type: 'real' });
+    component.onSelectedNodeChange({ code: 'age', label: 'Age', type: 'continuous' });
     expect(component.canSplitHistogram()).toBe(true);
     expect(component.histogramSplitOptions().map((option) => option.code)).toEqual(['dataset', 'sex']);
 
@@ -566,10 +566,10 @@ describe('VariablesPanelComponent bubble selection', () => {
 
   it('offers an unavailable split grayed out and disabled, and keeps an active one', () => {
     const sex = { code: 'sex', label: 'Sex', type: 'nominal', enumerations: [{ code: 'F' }, { code: 'M' }] };
-    analysisStudioService.selectedVariables.set([{ code: 'age', label: 'Age', type: 'real' }, sex]);
+    analysisStudioService.selectedVariables.set([{ code: 'age', label: 'Age', type: 'continuous' }, sex]);
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    component.onSelectedNodeChange({ code: 'age', label: 'Age', type: 'real' });
+    component.onSelectedNodeChange({ code: 'age', label: 'Age', type: 'continuous' });
     component.histogramSplit.set('sex');
     TestBed.tick();
 
@@ -598,7 +598,7 @@ describe('VariablesPanelComponent bubble selection', () => {
     analysisStudioService.selectedDatasets.set(['ds0', 'ds1']);
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    component.onSelectedNodeChange({ code: 'age', label: 'Age', type: 'real' });
+    component.onSelectedNodeChange({ code: 'age', label: 'Age', type: 'continuous' });
     expect(component.histogramSplitOptions().find((option) => option.code === 'dataset')?.disabled).toBe(false);
 
     analysisStudioService.selectedDatasets.set(Array.from({ length: 9 }, (_, i) => `ds${i}`));
@@ -617,7 +617,7 @@ describe('VariablesPanelComponent bubble selection', () => {
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
     component.d3Data = { code: 'stroke', label: 'Stroke 3.7' };
-    component.onSelectedNodeChange({ code: 'age_value', label: 'Age', type: 'real' });
+    component.onSelectedNodeChange({ code: 'age_value', label: 'Age', type: 'continuous' });
     await new Promise((resolve) => setTimeout(resolve, 0));
     component.onHistogramSplitChange({ target: { value: 'dataset' } } as unknown as Event);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -647,7 +647,7 @@ describe('VariablesPanelComponent bubble selection', () => {
     ]);
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    component.onSelectedNodeChange({ code: 'age_value', label: 'Age', type: 'real' });
+    component.onSelectedNodeChange({ code: 'age_value', label: 'Age', type: 'continuous' });
     component.onHistogramSplitChange({ target: { value: 'sex' } } as unknown as Event);
     expect(component.histogramSplit()).toBe('sex');
 
@@ -668,7 +668,7 @@ describe('VariablesPanelComponent bubble selection', () => {
   it('warns when privacy-null edge bins were trimmed on a numeric histogram', () => {
     const fixture = TestBed.createComponent(VariablesPanelComponent);
     const component = fixture.componentInstance;
-    component.plottedVariable.set({ code: 'age_value', label: 'Age', type: 'real' });
+    component.plottedVariable.set({ code: 'age_value', label: 'Age', type: 'continuous' });
     component.histogramData.set({
       bins: ['0', '10', '20', '30'],
       counts: [null, 8, 12, null],
@@ -703,7 +703,7 @@ describe('VariablesPanelComponent bubble selection', () => {
       code: 'stroke',
       label: 'Stroke 3.7',
       children: [
-        { code: 'inr', label: 'INR', type: 'real' },
+        { code: 'inr', label: 'INR', type: 'continuous' },
       ],
     };
 
@@ -741,8 +741,8 @@ describe('VariablesPanelComponent bubble selection', () => {
       code: 'g1',
       label: 'Acute treatment',
       children: [
-        { code: 'a', label: 'A', type: 'real' },
-        { code: 'b', label: 'B', type: 'real' },
+        { code: 'a', label: 'A', type: 'continuous' },
+        { code: 'b', label: 'B', type: 'continuous' },
       ],
     };
     component.d3Data = { code: 'stroke', label: 'Stroke 3.7', children: [group] };
@@ -761,7 +761,7 @@ describe('VariablesPanelComponent bubble selection', () => {
 
   function flushLeafHistogram(component: VariablesPanelComponent): Promise<void> {
     component.d3Data = { code: 'stroke', label: 'Stroke 3.7' };
-    component.onSelectedNodeChange({ code: 'age_value', label: 'Age', type: 'real' });
+    component.onSelectedNodeChange({ code: 'age_value', label: 'Age', type: 'continuous' });
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
 
@@ -811,5 +811,74 @@ describe('VariablesPanelComponent bubble selection', () => {
 
     expect(component.errorMessage()).toBe('Error loading histogram. Please try again.');
     expect(component.emptyChartMessage()).toBeNull();
+  });
+
+  it('selects every dataset for a fresh session and keeps a valid selection', () => {
+    const fixture = TestBed.createComponent(VariablesPanelComponent);
+    const component = fixture.componentInstance;
+    component.availableDatasets = [{ code: '1', label: 'CHUV' }, { code: '2', label: 'ADNI' }];
+
+    analysisStudioService.selectedDatasets.set([]);
+    component.ensureDatasetsSelected();
+    expect(analysisStudioService.setSelectedDatasets).toHaveBeenCalledWith(['1', '2']);
+
+    analysisStudioService.setSelectedDatasets.mockClear();
+    analysisStudioService.selectedDatasets.set(['1']);
+    component.ensureDatasetsSelected();
+    expect(analysisStudioService.setSelectedDatasets).not.toHaveBeenCalled();
+  });
+
+  it('never widens a stale restored selection to every dataset', () => {
+    const fixture = TestBed.createComponent(VariablesPanelComponent);
+    const component = fixture.componentInstance;
+    component.availableDatasets = [{ code: '1', label: 'CHUV' }, { code: '2', label: 'ADNI' }];
+
+    // The catalog re-coded CHUV from `chuv` to `1`; the restored draft stored the old code.
+    // Nothing resolves: the empty write preserves the draft instead of resetting it.
+    analysisStudioService.selectedDatasets.set(['chuv']);
+    component.ensureDatasetsSelected();
+    expect(analysisStudioService.setSelectedDatasets).toHaveBeenCalledWith([], { preserveDraft: true });
+
+    // A partially stale selection keeps the codes the catalog still knows.
+    analysisStudioService.setSelectedDatasets.mockClear();
+    analysisStudioService.selectedDatasets.set(['chuv', '2']);
+    component.ensureDatasetsSelected();
+    expect(analysisStudioService.setSelectedDatasets).toHaveBeenCalledWith(['2']);
+  });
+
+  it('supersedes an in-flight histogram when the selection moves to a free-text variable', () => {
+    const response = new Subject<any>();
+    analysisStudioService.getAlgorithmResults.mockReturnValue(response);
+    const fixture = TestBed.createComponent(VariablesPanelComponent);
+    const component = fixture.componentInstance;
+
+    component.onSelectedNodeChange({ code: 'age', label: 'Age', type: 'continuous' });
+    // The age request is in flight; the free-text selection queues no request of its own.
+    component.onSelectedNodeChange({ code: 'subjectid', label: 'Subject', type: 'nominal' });
+    expect(component.emptyChartMessage()).toBe('Free-text variable: no histogram available.');
+
+    // The late age response must not paint over the free-text notice.
+    response.next({ result: { histogram: [{ var: 'age', bins: ['50', '60'], counts: [3, 4] }] } });
+
+    expect(component.histogramData()).toBeNull();
+    expect(component.emptyChartMessage()).toBe('Free-text variable: no histogram available.');
+  });
+
+  it('re-selects a rebuilt root even when its code and label match the stored node', () => {
+    const fixture = TestBed.createComponent(VariablesPanelComponent);
+    const component = fixture.componentInstance;
+    component.onSelectedNodeChange({ code: 'stroke', label: 'Stroke' });
+    const stored = component.selectedNode;
+
+    // A redundant click on the same node is still ignored...
+    component.onSelectedNodeChange({ code: 'stroke', label: 'Stroke' });
+    expect(component.selectedNode).toBe(stored);
+
+    // ...but a model rebuild re-selects with force and adopts the fresh hierarchy, so a
+    // later bulk-add traverses current children instead of obsolete ones.
+    const rebuilt = { code: 'stroke', label: 'Stroke', children: [{ code: 'age', label: 'Age' }] };
+    component.onSelectedNodeChange(rebuilt, true);
+    expect(component.selectedNode).not.toBe(stored);
+    expect(component.selectedNode?.children).toHaveLength(1);
   });
 });

@@ -18,15 +18,21 @@ import { AlgorithmAvailability, AlgorithmConfig } from '../models/algorithm-defi
 import { BackendAnalysis } from '../models/backend-analysis.model';
 import { ErrorService } from './error.service';
 import { AlgorithmRulesService } from './algorithm-rules.service';
-import { AlgorithmNames, HistogramBinningType, VariableTypes } from '../core/constants/algorithm.constants';
+import { AlgorithmNames, HistogramBinningType } from '../core/constants/algorithm.constants';
 import {
   omitEmptyOptionalParameters,
   parameterDefaultsFromSchema,
   serializeAlgorithmParameterValue,
 } from '../core/algorithm-parameter.utils';
 import { formatFilterExpression } from '../core/filter-display.utils';
+import { coerceBackendRuleValues, coerceFilterLogicValues } from '../core/filter-logic.utils';
 import { outlierStrategyLabel, outlierTailLabel } from '../core/outlier-rules';
-import { buildEnumMapForVariables, findDataModelByCodeVersion } from '../core/data-model.utils';
+import {
+  buildEnumMapForVariables,
+  findDataModelByCodeVersion,
+  isFreeTextCde,
+  specificationAcceptsVariableType,
+} from '../core/data-model.utils';
 import {
   UnavailableVariablesMap,
   collectVariableCodes,
@@ -36,6 +42,11 @@ import {
   KMEANS_CLUSTER_CREATOR,
   kmeansCreatorVariables,
 } from '../core/kmeans-cluster-source.utils';
+import {
+  CdeMetadataIssue,
+  normalizeDataModelCdes,
+  summarizeCdeMetadataIssues,
+} from '../core/enumeration-codes.utils';
 import { resolvePreprocessingOutputs } from '../core/preprocessing-outputs.utils';
 import {
   CREATOR_NAMES,
@@ -95,20 +106,45 @@ export class AnalysisStudioService {
   private algorithmYSignal = signal<any[]>(this.sessionStorage.getItem('algorithmY') || []);
   private algorithmXSignal = signal<any[]>(this.sessionStorage.getItem('algorithmX') || []);
 
-  readonly selectedVariables = computed(() => this.selectedVariablesSignal());
-  readonly selectedFilters = computed(() => this.selectedFiltersSignal());
+  /**
+   * The selected-variable pool, refreshed from the loaded catalog the same way the role
+   * computeds are: a draft restored from before a metadata migration can carry
+   * pre-migration nodes (e.g. type `real`, legacy `text`), and the catalog is the source
+   * of truth for what a variable is now. Without a catalog the stored nodes are kept.
+   */
+  readonly selectedVariables = computed(() => this.withLiveCreatedColumns(this.selectedVariablesSignal()));
+  /** Filter chips too: a restored chip can carry pre-migration enumeration labels. */
+  readonly selectedFilters = computed(() => this.withLiveCreatedColumns(this.selectedFiltersSignal()));
   /** Variables assigned to the y role on the Algorithm panel. */
   readonly algorithmY = computed(() => this.withLiveCreatedColumns(this.algorithmYSignal()));
   /** Covariates assigned to the x role on the Algorithm panel. */
   readonly algorithmX = computed(() => this.withLiveCreatedColumns(this.algorithmXSignal()));
 
+  /** Current catalog node per variable code, used to refresh restored pool and role metadata. */
+  private readonly catalogVariableByCode = computed(() => {
+    const model = this.selectedDataModel();
+    if (!model) return new Map<string, any>();
+    const { allVariables } = this.convertToD3Hierarchy(model);
+    const byCode = new Map<string, any>();
+    for (const node of allVariables) {
+      if (node?.code) byCode.set(String(node.code), node);
+    }
+    return byCode;
+  });
+
   /**
    * A created-column role node is a snapshot (a saved analysis hydrates it with no
    * categories); swap in the live node so its categories follow the creator config.
+   * A restored CDE role node can carry pre-migration metadata (e.g. type `real`);
+   * the loaded catalog is the source of truth for what a variable is now.
    */
   private withLiveCreatedColumns(nodes: any[]): any[] {
     const live = new Map(this.transformationColumnNodes().map((node) => [node.code, node]));
-    return nodes.map((node) => (node?.isCreatedColumn && live.get(node.code)) || node);
+    const catalog = this.catalogVariableByCode();
+    return nodes.map((node) => {
+      if (node?.isCreatedColumn) return live.get(node.code) || node;
+      return (node?.code ? catalog.get(String(node.code)) : undefined) || node;
+    });
   }
 
   /**
@@ -118,7 +154,7 @@ export class AnalysisStudioService {
    * belong in the variables-panel pool (real CDE nodes only).
    */
   readonly algorithmAssignableVariables = computed(() => {
-    const nodes = [...this.selectedVariables()];
+    const nodes = this.selectedVariables().filter((v) => !isFreeTextCde(v));
     const created = this.transformationColumnNodes();
     if (created.length) {
       const knownCodes = new Set(nodes.map((v) => v?.code));
@@ -155,6 +191,8 @@ export class AnalysisStudioService {
   }
 
   private selectedDatasetsSignal = signal<string[]>(this.sessionStorage.getItem('selectedDatasets') || []);
+  /** Set when an empty dataset write is a reconciliation, not a user reset; the reset effect consumes it. */
+  private datasetResetSuppressed = false;
   /** Stateless previews: computed and returned, nothing kept. */
   private previewUrl = '/services/analyses/preview';
   /** Studio runs: the backend keeps a successful result here so saving never re-executes it. */
@@ -186,6 +224,9 @@ export class AnalysisStudioService {
     );
   });
   private pathologyAccessWarningSignal = signal<PathologyAccessWarning | null>(null);
+  private readonly cdeMetadataIssuesSignal = signal<CdeMetadataIssue[]>([]);
+  /** Catalog metadata that does not follow the CDE contract (retired fields, non-integer codes). */
+  readonly cdeMetadataIssues = this.cdeMetadataIssuesSignal.asReadonly();
   readonly pathologyAccessWarning = this.pathologyAccessWarningSignal.asReadonly();
 
   private currentAnalysisUUIDSignal = signal<string | null>(null);
@@ -316,9 +357,18 @@ export class AnalysisStudioService {
       const selected = this.selectedDatasetsSignal();
       if (!selected) return;
 
+      // Consume the flag on every flush: a suppressed write must not stay armed for a
+      // later user reset when a nonempty write intervenes before the effect runs.
+      const suppressed = this.datasetResetSuppressed;
+      this.datasetResetSuppressed = false;
+
       // untracked: setVariables/prune used to write new y/x arrays and retrigger this effect.
       if (selected.length === 0) {
         untracked(() => {
+          // A reconciliation that drops dataset codes the catalog no longer knows must not
+          // read as a user reset: the draft keeps its variables and filters, so picking
+          // replacement datasets does not destroy work in progress.
+          if (suppressed) return;
           if (!this.selectedVariablesSignal().length && !this.selectedFiltersSignal().length) {
             return;
           }
@@ -442,7 +492,7 @@ export class AnalysisStudioService {
           label: names[i],
           name: names[i],
           // Without a resolved spec (catalog pending or failed) PCA scores are still numerical.
-          type: (column ? column.stattype === 'numerical' : step.name === 'pca_column_creator') ? 'real' : 'nominal',
+          type: (column ? column.stattype === 'numerical' : step.name === 'pca_column_creator') ? 'continuous' : 'nominal',
           enumerations: AnalysisStudioService.dedupeEnumerations(column?.enumerations ?? []),
           isCreatedColumn: true,
         });
@@ -541,57 +591,33 @@ export class AnalysisStudioService {
   }
 
 
-  setSelectedDatasets(datasets: string[]) {
+  /**
+   * `preserveDraft` marks an empty write that is not a user reset (the variables panel
+   * dropping dataset codes the catalog no longer knows): the reset effect skips it, so the
+   * draft's variables and filters survive until the user picks replacement datasets.
+   */
+  setSelectedDatasets(datasets: string[], options?: { preserveDraft?: boolean }): void {
+    if (options?.preserveDraft && datasets.length === 0 && this.selectedDatasetsSignal().length > 0) {
+      this.datasetResetSuppressed = true;
+    }
     this.selectedDatasetsSignal.set(datasets);
     this.clearDataExclusionWarnings();
   }
 
+  /**
+   * Names of the algorithms that can take a variable of this CDE type in at least one input slot.
+   * Slots match types one-to-one, so a nominal variable does not enable an algorithm whose only
+   * categorical slot is binary.
+   */
   algorithmEnabled(variableType: string): string[] {
     // Normalize to array because incoming variable metadata may be scalar or array.
     const varTypes = Array.isArray(variableType) ? variableType : [variableType];
-    const allAlgos = Object.values(this.backendAlgorithms());
-
-    // filter inputdata.y and add at least one of the varTypes in types list
-    const result = allAlgos
-      .filter(algo => {
-        const yReq = algo.inputdata?.y;
-        const xReq = algo.inputdata?.x;
-
-        if (!yReq || !Array.isArray(yReq.types)) {
-          return false;
-        }
-
-        const varIsNominal = varTypes.includes(VariableTypes.NOMINAL);
-
-        if (varIsNominal && yReq.stattypes?.includes(VariableTypes.NOMINAL)) {
-          return true;
-        }
-
-        const yExists = varTypes.some(t => yReq.types.includes(t));
-
-        if (!yExists) {
-          return false;
-        }
-
-        if (xReq && Array.isArray(xReq.types)) {
-          if (varTypes.length === 0) {
-            return false;
-          }
-
-          const xExists = varTypes.some(t => xReq.types.includes(t));
-          if (!xExists) {
-            return false;
-          }
-        }
-
-        if (varIsNominal && xReq?.stattypes?.includes(VariableTypes.NOMINAL)) {
-          return true;
-        }
-        return true;
+    return Object.values(this.backendAlgorithms())
+      .filter((algo) => {
+        const slots = [algo.inputdata?.y, algo.inputdata?.x].filter((slot) => !!slot);
+        return slots.some((slot) => varTypes.some((type) => specificationAcceptsVariableType(slot, type)));
       })
-      .map(algo => algo.name);
-    return result;
-
+      .map((algo) => algo.name);
   }
 
   // adds variables and adds enumerations for the algorithm panel
@@ -1154,7 +1180,11 @@ export class AnalysisStudioService {
    * replaces the store without touching it — the Cohort Filtering preview.
    */
   private resolveFilterPayload(filterOverride?: BackendFilter | null): BackendFilter | null {
-    return filterOverride === undefined ? this._filterLogic() : filterOverride;
+    const logic = filterOverride === undefined ? this._filterLogic() : filterOverride;
+    // The editor coerces values on save, but logic hydrated from a stored analysis or an
+    // older session can still carry strings; the run boundary coerces against the columns
+    // the backend holds (idempotent for already-coerced values).
+    return coerceFilterLogicValues(logic, this.catalogVariableByCode());
   }
 
   buildRequestBody(
@@ -1315,10 +1345,39 @@ export class AnalysisStudioService {
         const newSources = stepSourceVariables(step).filter((code) => !outputs.has(code));
         if (newSources.length) this.addTransformationDrops(steps, newSources);
       }
-      steps.push({ name: step.name, parameters: step.parameters });
+      steps.push({ name: step.name, parameters: this.coerceTransformationStepParameters(step.parameters) });
       for (const name of stepOutputNames(step)) outputs.add(name);
     }
     return steps.length ? steps : null;
+  }
+
+  /**
+   * Creator steps can carry filter trees in their parameters (a categorical creator's
+   * `rules` map). Their values follow the same column typing as cohort filters; a step
+   * saved before the migration can still carry string codes, so the run boundary coerces
+   * them against the catalog columns (idempotent).
+   */
+  private coerceTransformationStepParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+    const rules = parameters['rules'];
+    if (!rules || typeof rules !== 'object' || Array.isArray(rules)) return parameters;
+    const variableByCode = this.catalogVariableByCode();
+    const nextRules: Record<string, unknown> = {};
+    for (const [category, filter] of Object.entries(rules as Record<string, unknown>)) {
+      nextRules[category] = this.coerceCategoryFilter(filter, variableByCode);
+    }
+    return { ...parameters, rules: nextRules };
+  }
+
+  private coerceCategoryFilter(filter: unknown, variableByCode: ReadonlyMap<string, any>): unknown {
+    if (!filter || typeof filter !== 'object') return filter;
+    if (Array.isArray((filter as BackendFilter).rules)) {
+      return coerceFilterLogicValues(filter as BackendFilter, variableByCode) ?? filter;
+    }
+    const field = (filter as BackendRule).field;
+    if (typeof field === 'string' && field) {
+      return coerceBackendRuleValues(filter as BackendRule, variableByCode);
+    }
+    return filter;
   }
 
   /**
@@ -1775,6 +1834,7 @@ export class AnalysisStudioService {
 
     if (!this.dataModelsRequest$) {
       this.dataModelsRequest$ = this.http.get<any[]>(this.apiUrl).pipe(
+        map((models) => this.normalizeCatalogModels(models)),
         tap((models) => {
           this.pathologyAccessWarningSignal.set(null);
           this.dataModels = models;
@@ -1801,6 +1861,26 @@ export class AnalysisStudioService {
     }
 
     return this.dataModelsRequest$;
+  }
+
+  /**
+   * The catalog boundary for CDE metadata: converts retired type names and string/number codes to
+   * the current shape and tells the user once when the metadata does not follow the CDE contract.
+   */
+  private normalizeCatalogModels(models: any[]): any[] {
+    if (!Array.isArray(models)) return [];
+    const issues: CdeMetadataIssue[] = [];
+    const normalized = models.map((model) => {
+      const result = normalizeDataModelCdes(model);
+      issues.push(...result.issues);
+      return result.model;
+    });
+    this.cdeMetadataIssuesSignal.set(issues);
+    if (issues.length > 0) {
+      console.warn('Data model metadata does not follow the CDE contract:', issues);
+      this.errorService.setError(summarizeCdeMetadataIssues(issues));
+    }
+    return normalized;
   }
 
   private clearLoadedDataModelState(): void {
@@ -1857,8 +1937,6 @@ export class AnalysisStudioService {
         code: v.code ?? '',
         value: 1,
         type: v.type ?? 'unknown',
-        isCategorical: v.isCategorical ?? !!v.enumerations?.length,
-        sql_type: v.sql_type,
         description: v.description ?? '',
         enumerations: v.enumerations ?? [],
         methodology: v.methodology,
@@ -1979,6 +2057,15 @@ export class AnalysisStudioService {
     return this.submitPreviewRequest(requestBody);
   }
 
+  /**
+   * Outcome codes for a describe run: Exaflow rejects free-text CDEs (categorical without
+   * enumerations) as inputs, so they never count towards `y`.
+   */
+  private descriptiveOutcomeCodes(variableCodes: string[]): string[] {
+    const freeText = new Set(this.selectedVariables().filter(isFreeTextCde).map((v) => v.code));
+    return variableCodes.filter((code) => !freeText.has(code));
+  }
+
   private buildDescriptiveRequestBody(
     variableCodes: string[],
     preprocessing: PreprocessingConfig | AnalysisPreprocessingStep[] | null = null,
@@ -1988,7 +2075,8 @@ export class AnalysisStudioService {
     // A `null` filterOverride is the step-0 source snapshot: the same describe
     // run with no cohort filter attached, i.e. the data exactly as selected.
     const filtersPayload = this.requestFilters(filterOverride);
-    const yPayload = variableCodes.length ? variableCodes : null;
+    const yCodes = this.descriptiveOutcomeCodes(variableCodes);
+    const yPayload = yCodes.length ? yCodes : null;
     // Derived columns (e.g. categorical_column_creator output) belong in algorithm.y
     // only. Source inputdata.variables must be real data-model CDEs.
     const derived = this.derivedVariableCodes();
@@ -2070,6 +2158,11 @@ export class AnalysisStudioService {
     sourceVariableCodes: string[] | null = null,
     filterOverride?: BackendFilter | null
   ): Observable<any> {
+    // A describe run needs at least one outcome: skip the request when every selected
+    // variable is free text instead of sending `y: null` and failing at Exaflow.
+    if (!this.descriptiveOutcomeCodes(variableCodes).length) {
+      return of(null);
+    }
     const requestBody = this.buildDescriptiveRequestBody(
       variableCodes,
       preprocessing,
@@ -2189,6 +2282,10 @@ export class AnalysisStudioService {
       const variableCodes = this.selectedVariables().map((v) => v.code);
       if (!variableCodes.length) {
         console.warn('Descriptive stats: no variables selected.');
+        return null;
+      }
+      if (!this.descriptiveOutcomeCodes(variableCodes).length) {
+        console.warn('Descriptive stats: only free-text variables selected; describe needs an outcome.');
         return null;
       }
       return this.submitRunRequest(this.buildDescriptiveRequestBody(variableCodes));

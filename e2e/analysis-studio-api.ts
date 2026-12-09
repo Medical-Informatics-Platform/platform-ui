@@ -32,11 +32,15 @@ const inputField = (types: string[], extra: Record<string, unknown> = {}) => ({
 
 /** Catalog entries the algorithm panel groups by CATEGORY_MAPPING. */
 function algorithmSpecs() {
-  const yReal = inputField(['real'], { required: true, max_count: 1 });
-  const yNominal = inputField(['nominal'], { required: true, max_count: 1 });
-  const xRealOrNominal = inputField(['real', 'nominal'], { required: true, min_count: 1, max_count: 1 });
-  const xNominal = inputField(['nominal'], { required: true, min_count: 1, max_count: 1 });
-  const yRealMany = inputField(['real'], { required: true, min_count: 1 });
+  // Slots declare the statistical `types` that match the CDE type one-to-one.
+  const NUMERICAL = ['numerical'];
+  const CATEGORICAL = ['nominal', 'ordinal', 'binary'];
+  const yReal = inputField(NUMERICAL, { required: true, max_count: 1 });
+  const yNominal = inputField(CATEGORICAL, { required: true, max_count: 1 });
+  const yBinary = inputField(['binary'], { required: true, max_count: 1 });
+  const xRealOrNominal = inputField([...NUMERICAL, ...CATEGORICAL], { required: true, min_count: 1, max_count: 1 });
+  const xNominal = inputField(CATEGORICAL, { required: true, min_count: 1, max_count: 1 });
+  const yRealMany = inputField(NUMERICAL, { required: true, min_count: 1 });
 
   const spec = (
     name: string,
@@ -57,20 +61,20 @@ function algorithmSpecs() {
   });
 
   return [
-    spec('linear_regression', 'Linear regression', yReal, inputField(['real', 'nominal'], { min_count: 0 }), {
+    spec('linear_regression', 'Linear regression', yReal, inputField([...NUMERICAL, ...CATEGORICAL], { min_count: 0 }), {
       alpha: { label: 'Alpha', desc: 'Regularisation strength', types: ['real'], required: false, default: 0.05 },
     }),
-    spec('logistic_regression', 'Logistic regression', yNominal, inputField(['real', 'nominal'], { required: true, min_count: 1 })),
+    spec('logistic_regression', 'Logistic regression', yBinary, inputField([...NUMERICAL, ...CATEGORICAL], { required: true, min_count: 1 })),
     spec('pearson_correlation', 'Pearson correlation', yReal, xRealOrNominal),
     spec('ttest_independent', 'Independent t-test', yReal, xNominal),
     spec('anova_oneway', 'One-way ANOVA', yReal, xNominal),
     spec('chi_squared', 'Chi-squared', yNominal, xNominal),
-    spec('naive_bayes_gaussian', 'Naive Bayes gaussian', yNominal, inputField(['real'], { required: true, min_count: 1 })),
-    spec('naive_bayes_categorical', 'Naive Bayes categorical', yNominal, inputField(['nominal'], { required: true, min_count: 1 })),
+    spec('naive_bayes_gaussian', 'Naive Bayes gaussian', yNominal, inputField(NUMERICAL, { required: true, min_count: 1 })),
+    spec('naive_bayes_categorical', 'Naive Bayes categorical', yNominal, inputField(CATEGORICAL, { required: true, min_count: 1 })),
     spec('kmeans', 'K-means', yRealMany),
     spec('pca', 'PCA', yRealMany),
-    spec('describe', 'Describe', inputField(['real', 'nominal'], { required: true, min_count: 1 })),
-    spec('histogram', 'Histogram', inputField(['real', 'nominal', 'text'], { required: true })),
+    spec('describe', 'Describe', inputField([...NUMERICAL, ...CATEGORICAL], { required: true, min_count: 1 })),
+    spec('histogram', 'Histogram', inputField([...NUMERICAL, ...CATEGORICAL], { required: true })),
   ];
 }
 
@@ -88,8 +92,8 @@ function strokeModel() {
         label: 'Dataset',
         type: 'nominal',
         enumerations: [
-          { code: 'chuv', label: 'CHUV' },
-          { code: 'adni', label: 'ADNI' },
+          { code: '1', label: 'CHUV' },
+          { code: '2', label: 'ADNI' },
         ],
       },
       {
@@ -97,18 +101,18 @@ function strokeModel() {
         label: 'Visit',
         type: 'nominal',
         enumerations: [
-          { code: 'bl', label: 'Baseline' },
-          { code: 'm12', label: 'Month 12' },
+          { code: '1', label: 'Baseline' },
+          { code: '2', label: 'Month 12' },
         ],
       },
-      { code: 'age', label: 'Age', type: 'real', sql_type: 'real' },
+      { code: 'age', label: 'Age', type: 'continuous' },
       {
         code: 'sex',
         label: 'Sex',
-        type: 'nominal',
+        type: 'binary',
         enumerations: [
-          { code: 'M', label: 'Male' },
-          { code: 'F', label: 'Female' },
+          { code: '0', label: 'Male' },
+          { code: '1', label: 'Female' },
         ],
       },
     ],
@@ -139,7 +143,7 @@ function kmeansReport(variables: string[]) {
         centers: { '0': center(80), '1': center(60) },
         source_context: {
           data_model: 'dementia:1',
-          datasets: ['chuv', 'adni'],
+          datasets: ['1', '2'],
           input_fingerprint: 'mock',
         },
         available_outputs: [],
@@ -166,18 +170,18 @@ function dataModel() {
         label: 'Dataset',
         type: 'nominal',
         enumerations: [
-          { code: 'chuv', label: 'CHUV' },
-          { code: 'adni', label: 'ADNI' },
+          { code: '1', label: 'CHUV' },
+          { code: '2', label: 'ADNI' },
         ],
       },
-      { code: 'age', label: 'Age', type: 'real', sql_type: 'real' },
+      { code: 'age', label: 'Age', type: 'continuous' },
       {
         code: 'sex',
         label: 'Sex',
-        type: 'nominal',
+        type: 'binary',
         enumerations: [
-          { code: 'M', label: 'Male' },
-          { code: 'F', label: 'Female' },
+          { code: '0', label: 'Male' },
+          { code: '1', label: 'Female' },
         ],
       },
       {
@@ -185,11 +189,11 @@ function dataModel() {
         label: 'APOE',
         type: 'nominal',
         enumerations: [
-          { code: 'e3', label: 'e3' },
-          { code: 'e4', label: 'e4' },
+          { code: '1', label: 'e3' },
+          { code: '2', label: 'e4' },
         ],
       },
-      { code: 'mmse', label: 'MMSE', type: 'real', sql_type: 'real' },
+      { code: 'mmse', label: 'MMSE', type: 'continuous' },
     ],
     groups: [],
   };
@@ -214,21 +218,21 @@ interface NumericalStats {
  */
 const NUMERICAL_STATS: Record<string, Record<string, NumericalStats>> = {
   age: {
-    chuv: { num_dtps: 48, num_na: 2, num_total: 50, mean: 71.6, std: 7.9, min: 52, q1: 66, q2: 72, q3: 77, max: 91 },
-    adni: { num_dtps: 47, num_na: 3, num_total: 50, mean: 73.1, std: 8.4, min: 55, q1: 67, q2: 73, q3: 79, max: 94 },
+    '1': { num_dtps: 48, num_na: 2, num_total: 50, mean: 71.6, std: 7.9, min: 52, q1: 66, q2: 72, q3: 77, max: 91 },
+    '2': { num_dtps: 47, num_na: 3, num_total: 50, mean: 73.1, std: 8.4, min: 55, q1: 67, q2: 73, q3: 79, max: 94 },
   },
   mmse: {
-    chuv: { num_dtps: 45, num_na: 5, num_total: 50, mean: 24.6, std: 3.9, min: 13, q1: 22, q2: 25, q3: 28, max: 30 },
-    adni: { num_dtps: 49, num_na: 1, num_total: 50, mean: 25.3, std: 3.4, min: 15, q1: 23, q2: 26, q3: 28, max: 30 },
+    '1': { num_dtps: 45, num_na: 5, num_total: 50, mean: 24.6, std: 3.9, min: 13, q1: 22, q2: 25, q3: 28, max: 30 },
+    '2': { num_dtps: 49, num_na: 1, num_total: 50, mean: 25.3, std: 3.4, min: 15, q1: 23, q2: 26, q3: 28, max: 30 },
   },
 };
 
 /** Category counts per dataset, for nominal variables and the columns the studio derives. */
 const NOMINAL_COUNTS: Record<string, Record<string, Record<string, number>>> = {
-  sex: { chuv: { M: 22, F: 28 }, adni: { M: 24, F: 26 } },
-  apoe: { chuv: { e3: 36, e4: 14 }, adni: { e3: 33, e4: 17 } },
-  sex_group: { chuv: { female: 28, other: 22 }, adni: { female: 26, other: 24 } },
-  kmeans_cluster: { chuv: { '0': 23, '1': 25 }, adni: { '0': 22, '1': 25 } },
+  sex: { '1': { '0': 22, '1': 28 }, '2': { '0': 24, '1': 26 } },
+  apoe: { '1': { '1': 36, '2': 14 }, '2': { '1': 33, '2': 17 } },
+  sex_group: { '1': { female: 28, other: 22 }, '2': { female: 26, other: 24 } },
+  kmeans_cluster: { '1': { '0': 23, '1': 25 }, '2': { '0': 22, '1': 25 } },
 };
 
 /** The `all datasets` row: summed counts, pooled mean and standard deviation, no quartiles. */
@@ -265,7 +269,7 @@ function describePayload(body: { analysisRequest?: { algorithm?: { y?: string[] 
     ? body.analysisRequest.algorithm.y
     : body?.analysisRequest?.inputdata?.variables ?? []
   ).filter((code) => code && code !== 'dataset');
-  const datasets = body?.analysisRequest?.inputdata?.datasets?.length ? body.analysisRequest.inputdata.datasets : ['chuv', 'adni'];
+  const datasets = body?.analysisRequest?.inputdata?.datasets?.length ? body.analysisRequest.inputdata.datasets : ['1', '2'];
 
   const perDataset: { variable: string; dataset: string; data: object | null }[] = [];
   const global: typeof perDataset = [];
@@ -297,7 +301,7 @@ function describePayload(body: { analysisRequest?: { algorithm?: { y?: string[] 
  */
 const HISTOGRAMS: Record<string, { bins: (number | string)[]; counts: (number | null)[] }> = {
   age: { bins: [50, 55, 60, 65, 70, 75, 80, 85, 90, 95], counts: [null, 11, 14, 18, 20, 14, 10, null, null] },
-  sex: { bins: ['M', 'F'], counts: [46, 54] },
+  sex: { bins: ['0', '1'], counts: [46, 54] },
 };
 
 function histogramPayload(body: { analysisRequest?: { algorithm?: { y?: string[] } } }) {
@@ -320,7 +324,7 @@ export const LINEAR_REGRESSION_RESULT = {
   r_squared_adjusted: 0.0323,
   f_stat: 4.3082,
   f_pvalue: 0.04055,
-  indep_vars: ['Intercept', 'sex[M]'],
+  indep_vars: ['Intercept', 'sex[1]'],
   coefficients: [71.2041, 2.0512],
   std_err: [1.0213, 0.9882],
   t_stats: [69.7191, 2.0757],
@@ -396,7 +400,7 @@ export function seedLinearAnalysis(overrides: Partial<StoredAnalysis> = {}): Sto
     analysisRequest: {
       inputdata: {
         data_model: 'dementia:1',
-        datasets: ['chuv', 'adni'],
+        datasets: ['1', '2'],
         filters: null,
         variables: ['age', 'sex'],
       },
@@ -488,7 +492,7 @@ export async function installAnalysisStudioApi(page: Page): Promise<StudioApi> {
         data_model: inputField(['text'], { required: true }),
         datasets: inputField(['text'], { required: true }),
         filters: inputField(['jsonObject']),
-        variables: inputField(['real', 'int', 'text', 'nominal'], { required: true, min_count: 1 }),
+        variables: inputField(['real', 'int', 'text'], { required: true, min_count: 1 }),
       });
     }
 
