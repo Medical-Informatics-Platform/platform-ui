@@ -36,6 +36,7 @@ import {
   buildStackedHistogramSeries,
   canSplitHistogramNode,
   extractHistogramItems,
+  histogramEmptyReason,
   isDatasetSplit,
   isNominalHistogramNode,
 } from '../visualisations/histogram/histogram-data';
@@ -763,6 +764,21 @@ export class VariablesPanelComponent implements OnDestroy {
               if (!stacked) {
                 this.histogramData.set(null);
                 this.emptyChartMessage.set('No distribution for this selection.');
+                return;
+              }
+              const emptyReason = histogramEmptyReason({
+                counts: stacked.counts,
+                groups: stacked.groups,
+                splitCode: grouping ?? undefined,
+              });
+              if (emptyReason) {
+                this.histogramData.set(null);
+                this.errorMessage.set(null);
+                this.emptyChartMessage.set(
+                  emptyReason === 'masked'
+                    ? 'All bins are masked (too few records per bin for privacy).'
+                    : 'No distribution for this selection.'
+                );
                 return;
               }
               const enriched = this.mapBinsToEnumLabels(

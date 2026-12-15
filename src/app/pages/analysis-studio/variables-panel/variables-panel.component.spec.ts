@@ -812,4 +812,99 @@ describe('VariablesPanelComponent bubble selection', () => {
     expect(component.errorMessage()).toBe('Error loading histogram. Please try again.');
     expect(component.emptyChartMessage()).toBeNull();
   });
+
+  it('shows a privacy masked message when a numeric histogram has all bins masked', async () => {
+    analysisStudioService.getAlgorithmResults.mockReturnValue(
+      of({
+        result: {
+          histogram: [
+            { var: 'age_value', grouping_var: null, grouping_enum: null, bins: ['0', '50', '100'], counts: [null, null] },
+          ],
+        },
+      })
+    );
+    const fixture = TestBed.createComponent(VariablesPanelComponent);
+    const component = fixture.componentInstance;
+
+    await flushLeafHistogram(component);
+
+    expect(component.emptyChartMessage()).toBe('All bins are masked (too few records per bin for privacy).');
+    expect(component.errorMessage()).toBeNull();
+    expect(component.histogramData()).toBeNull();
+    expect(component.isExportDisabled()).toBe(true);
+  });
+
+  it('shows a privacy masked message when a categorical histogram has all bins masked', async () => {
+    analysisStudioService.getAlgorithmResults.mockReturnValue(
+      of({
+        result: {
+          histogram: [
+            { var: 'drug_dosage', grouping_var: null, grouping_enum: null, bins: ['1', '2', '3'], counts: [null, null, null] },
+          ],
+        },
+      })
+    );
+    const fixture = TestBed.createComponent(VariablesPanelComponent);
+    const component = fixture.componentInstance;
+    component.d3Data = { code: 'stroke', label: 'Stroke 3.7' };
+    component.onSelectedNodeChange({
+      code: 'drug_dosage',
+      label: 'Blood drug dosage',
+      type: 'nominal',
+      enumerations: [
+        { code: '1', label: 'Positive' },
+        { code: '2', label: 'Negative' },
+        { code: '3', label: 'Unknown' },
+      ],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(component.emptyChartMessage()).toBe('All bins are masked (too few records per bin for privacy).');
+    expect(component.errorMessage()).toBeNull();
+    expect(component.histogramData()).toBeNull();
+  });
+
+  it('shows a neutral empty message when all histogram bins are zero', async () => {
+    analysisStudioService.getAlgorithmResults.mockReturnValue(
+      of({
+        result: {
+          histogram: [
+            { var: 'age_value', grouping_var: null, grouping_enum: null, bins: ['0', '50', '100'], counts: [0, 0] },
+          ],
+        },
+      })
+    );
+    const fixture = TestBed.createComponent(VariablesPanelComponent);
+    const component = fixture.componentInstance;
+
+    await flushLeafHistogram(component);
+
+    expect(component.emptyChartMessage()).toBe('No distribution for this selection.');
+    expect(component.errorMessage()).toBeNull();
+    expect(component.histogramData()).toBeNull();
+  });
+
+  it('shows a privacy masked message on dataset split when all dataset counts are masked', async () => {
+    analysisStudioService.getAlgorithmResults.mockReturnValue(
+      of({
+        result: {
+          histogram: [
+            { var: 'age_value', grouping_var: null, grouping_enum: null, bins: ['0', '10'], counts: [12, 8] },
+            { var: 'age_value', grouping_var: 'dataset', grouping_enum: 'dataset-a', bins: ['0', '10'], counts: [null, null] },
+          ],
+        },
+      })
+    );
+    const fixture = TestBed.createComponent(VariablesPanelComponent);
+    const component = fixture.componentInstance;
+
+    await flushLeafHistogram(component);
+    component.onHistogramSplitChange({ target: { value: 'dataset' } } as unknown as Event);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(component.histogramSplit()).toBe('dataset');
+    expect(component.emptyChartMessage()).toBe('All bins are masked (too few records per bin for privacy).');
+    expect(component.errorMessage()).toBeNull();
+    expect(component.histogramData()).toBeNull();
+  });
 });

@@ -292,3 +292,33 @@ export function residualCount(total: number | null, groups: HistogramGroupSeries
 function alignGroupCounts(counts: Array<number | null>, length: number): Array<number | null> {
   return Array.from({ length }, (_, index) => counts[index] ?? null);
 }
+
+/**
+ * Reports why a histogram series has no drawable bars, or null when at least one
+ * positive unmasked bar exists.
+ *
+ * A dataset split draws one dodged bar per dataset (never the pooled total), so
+ * visibility follows the dataset groups when `splitCode === 'dataset'`.
+ */
+export function histogramEmptyReason(data: {
+  counts: Array<number | null>;
+  groups?: HistogramGroupSeries[];
+  splitCode?: string;
+}): 'masked' | 'empty' | null {
+  const datasetSplit = isDatasetSplit(data);
+  const series = datasetSplit && data.groups !== undefined
+    ? data.groups.map((group) => group.counts)
+    : [data.counts];
+
+  const hasPositive = series.some((counts) => counts.some((count) => count !== null && count > 0));
+  if (hasPositive) {
+    return null;
+  }
+
+  // When a dataset split had every group dropped by filterVisibleHistogramGroups
+  // (because each dataset's counts were all null), `groups` is [] while `counts`
+  // still reflects the pooled bins (positive or masked). Treat that as masked.
+  const anyNull = series.some((counts) => counts.some((count) => count === null))
+    || (datasetSplit && (data.groups?.length ?? 0) === 0 && data.counts.some((count) => count === null || count > 0));
+  return anyNull ? 'masked' : 'empty';
+}
