@@ -33,6 +33,7 @@ import {
   buildStackedHistogramSeries,
   extractHistogramItems,
   histogramCacheKey,
+  histogramEmptyReason,
 } from '../visualisations/histogram/histogram-data';
 import { PdfExportService } from '../../../services/pdf-export.service';
 import { buildGroupedBarChart } from '../visualisations/charts/renderers/grouped-bar-chart';
@@ -3789,7 +3790,13 @@ export class StatisticAnalysisPanelComponent implements OnDestroy {
     }
 
     const { bins, counts: numericCounts } = stacked;
-    if (!numericCounts.some((count) => count !== null && count > 0)) {
+    if (
+      histogramEmptyReason({
+        counts: numericCounts,
+        groups: stacked.groups,
+        splitCode: groupingCode ?? undefined,
+      })
+    ) {
       return {
         data: null,
         error: 'Histogram counts are unavailable (privacy threshold or insufficient data after preprocessing).',

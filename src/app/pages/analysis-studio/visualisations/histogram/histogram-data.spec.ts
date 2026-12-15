@@ -3,6 +3,7 @@ import {
   buildHistogramSplitOptions,
   buildStackedHistogramSeries,
   histogramCacheKey,
+  histogramEmptyReason,
   isNominalHistogramNode,
   residualCount,
 } from './histogram-data';
@@ -165,5 +166,64 @@ describe('residualCount', () => {
     expect(residualCount(10, series([4, 4, null]), 0)).toBe(2);
     expect(residualCount(10, series([4, 6]), 0)).toBe(0);
     expect(residualCount(null, series([4]), 0)).toBe(0);
+  });
+});
+
+describe('histogramEmptyReason', () => {
+  it('returns null when at least one unmasked positive count exists', () => {
+    expect(histogramEmptyReason({ counts: [null, 5, 0] })).toBeNull();
+  });
+
+  it('returns masked when counts are all null or mix only zeros and nulls', () => {
+    expect(histogramEmptyReason({ counts: [null, null] })).toBe('masked');
+    expect(histogramEmptyReason({ counts: [0, null, 0] })).toBe('masked');
+  });
+
+  it('returns empty when every count is zero', () => {
+    expect(histogramEmptyReason({ counts: [0, 0] })).toBe('empty');
+  });
+
+  it('checks dataset groups when split by dataset', () => {
+    expect(
+      histogramEmptyReason({
+        counts: [12, 8],
+        groups: [{ key: 'ds1', label: 'DS1', counts: [null, 6] }],
+        splitCode: 'dataset',
+      })
+    ).toBeNull();
+
+    expect(
+      histogramEmptyReason({
+        counts: [12, 8],
+        groups: [],
+        splitCode: 'dataset',
+      })
+    ).toBe('masked');
+
+    expect(
+      histogramEmptyReason({
+        counts: [null, null],
+        groups: [],
+        splitCode: 'dataset',
+      })
+    ).toBe('masked');
+
+    expect(
+      histogramEmptyReason({
+        counts: [0, 0],
+        groups: [],
+        splitCode: 'dataset',
+      })
+    ).toBe('empty');
+  });
+
+  it('falls back to overall counts for non-dataset splits with no visible groups', () => {
+    expect(
+      histogramEmptyReason({
+        counts: [12, 8],
+        groups: [],
+        splitCode: 'sex',
+      })
+    ).toBeNull();
   });
 });
