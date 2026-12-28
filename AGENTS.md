@@ -6,14 +6,14 @@ This repository contains `fl-platform`, the Angular 22 standalone frontend for t
 ## Repository Layout
 - `src/main.ts`: Angular bootstrap entrypoint.
 - `src/app/app.component.*`, `src/app/app.routes.ts`, `src/app/app.config.ts`: app shell, routing, providers, HTTP, XSRF, zoneless change detection, and ECharts setup.
-- `src/app/guards/`: route guards for authentication, terms/NDA acceptance, and studio guide onboarding.
-- `src/app/services/`: auth/session, analysis orchestration, dashboard data access, algorithm rules, labeling, runtime env, theme, errors, and PDF/CSV exports.
-- `src/app/models/`: frontend and backend DTOs/interfaces for users, algorithms, analyses, filters, and data models.
-- `src/app/core/`: algorithm mapping, result enum mapping, constants, and result utility logic.
-- `src/app/pages/analysis-studio/`: step views switched via a sticky horizontal stepper — `analysis-studio.component` shows one step view at a time (Datasets & Variables · Data review & preprocessing · Algorithm); all views stay mounted (hidden via CSS) so state is preserved. On the Data review step the stepper expands a sub-step row (Filtering, Raw Summary, Preprocessing, Processed Summary, Transformation) that drives the `statistic-analysis-panel` sections (`goToSection`). In-panel section targets use `scroll-margin-top` so `scrollIntoView` clears sticky chrome. Also contains variable/filter selection, QueryBuilder filter UI, algorithm configuration with variable role assignment (outcome y / covariates x on the algorithm panel), run/edit flows, statistics, visualizations, and result rendering.
-- `src/app/pages/analyses-dashboard/`: analysis list/search/pagination, detail view, compare mode, sharing, delete/edit/name updates, and result export.
+- `src/app/guards/`: route guards for authentication (`AuthGuard`) and terms/NDA acceptance (`TermsGuard`).
+- `src/app/services/`: auth/session, analysis orchestration, dashboard/studies data access, algorithm rules, labeling, runtime env, onboarding/navigation, errors, and PDF/CSV/ZIP exports.
+- `src/app/models/`: frontend and backend DTOs/interfaces for users, algorithms, analyses, studies, filters, and data models.
+- `src/app/core/`: algorithm mapping, result enum mapping, preprocessing/transformation helpers, constants, and shared utilities.
+- `src/app/pages/analysis-studio/`: 4-step view switched via a sticky stepper (`Data Exploration`, `Data Handling`, `Algorithm Selection`, `Execution Results`); all 4 views stay mounted (hidden via CSS) so editors and in-flight runs survive step switches. Includes variable/filter/metadata-browser selection, preprocessing & derived-column transformations (`statistic-analysis-panel`, `goToSection`), algorithm y/x roles & config, run/save/edit flows, and result visualisations.
+- `src/app/pages/analyses-dashboard/`: analysis list/search/pagination, detail view, study canvas, compare mode, sharing, delete/edit/name updates, and result export.
 - `src/app/pages/terms-page/`: NDA/TOS display and acceptance flow.
-- `src/app/pages/account-page/`: account/profile view and logout entry.
+- `src/app/pages/account-page/`: account/profile view, PKCE CLI token creation, remote-access guide (`/account/remote-access`), and logout entry.
 - `src/app/pages/notebook/`: optional notebook route gated by runtime env.
 - `src/app/pages/shared/`: header, footer, spinner, and shared form-control utilities.
 - `src/assets/`: runtime `env.js`, logos/icons, footer assets, and terms markdown.
@@ -22,7 +22,7 @@ This repository contains `fl-platform`, the Angular 22 standalone frontend for t
 - `DESIGN.md`: MIP visual/brand guidance and app tokens; consult before UI styling changes.
 - `Dockerfile`, `docker-entrypoint.sh`, `nginx.conf.template`: container build and nginx/runtime environment injection.
 - `.github/workflows/`: image publishing and EBRAINS mirror workflows.
-- `docs/`: the durable context system under `docs/context/`, plus `docs/llm-wiki/`.
+- `docs/`: durable human/QA context under `docs/context/`, plus the token-budgeted agent wiki starting at `docs/llm-wiki/README.md` (read `docs/llm-wiki/README.md` first before scanning `src/`).
 
 ## Stack
 - Language/runtime: TypeScript, HTML templates, CSS, Node 22+, npm 10+.
